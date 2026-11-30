@@ -63,7 +63,7 @@ jobs:
           node-version: 24
 
       - name: Verify selected source and preview exact and latest decisions
-        run: node .github/scripts/docker-hub-mirror.ts preview
+        run: node .github/scripts/dockerhub.ts preview
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: github.event_name == 'workflow_dispatch'
@@ -82,14 +82,15 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.include_history
         run: |
           set -euo pipefail
-          node .github/scripts/docker-hub-history.ts preview
+          node .github/scripts/dockerhub-history.ts preview
           pnpm exec tsx .github/scripts/smoke-release-image.ts --history ghcr.io | tee -a "$GITHUB_STEP_SUMMARY"
 
-  mirror:
+  dockerhub:
     needs: preview
     if: github.event_name == 'push' || inputs.publish
     environment: dockerhub
     concurrency:
+      # Historical workflow revisions also use this key to serialize Docker Hub writes.
       group: docker-hub-stable-mirror-${{ github.repository }}
       cancel-in-progress: false
       queue: max
@@ -133,7 +134,7 @@ jobs:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
           DOCKERHUB_CONFIRMED_REPOSITORY: ${{ vars.DOCKERHUB_CONFIRMED_REPOSITORY }}
-        run: node .github/scripts/docker-hub-mirror.ts exact
+        run: node .github/scripts/dockerhub.ts exact
 
       - name: Anonymously pull the Docker Hub digest and exercise native offline MCP
         run: |
@@ -142,12 +143,12 @@ jobs:
 
       - name: Recheck release ownership and verify stable latest
         env: *publisher
-        run: node .github/scripts/docker-hub-mirror.ts latest
+        run: node .github/scripts/dockerhub.ts latest
 
       - name: Copy the thirteen pinned historical exact tags and verify their original graphs
         if: github.event_name == 'workflow_dispatch' && inputs.include_history
         env: *publisher
-        run: node .github/scripts/docker-hub-history.ts publish
+        run: node .github/scripts/dockerhub-history.ts publish
 
       - name: Exercise the historical Docker Hub images anonymously on the native platform
         if: github.event_name == 'workflow_dispatch' && inputs.include_history
@@ -166,4 +167,4 @@ jobs:
         env:
           MIRROR_STATUS: ${{ job.status }}
         run: |
-          echo "Docker Hub mirror: $MIRROR_STATUS. See the release run's docker and registry jobs for primary publication. Recover only this mirror using docs/docker-hub-mirror.md." >> "$GITHUB_STEP_SUMMARY"
+          echo "Docker Hub mirror: $MIRROR_STATUS. See the release run's docker and registry jobs for primary publication. Recover only this mirror using docs/dockerhub.md." >> "$GITHUB_STEP_SUMMARY"

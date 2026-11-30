@@ -127,7 +127,7 @@ Stable release images can be mirrored byte-for-byte from GHCR to
 verification for both platforms in the mirror job summary. The official MCP Registry and
 installation defaults use GHCR. Docker Hub distribution is independent of Docker MCP Catalog
 acceptance and Docker-managed building or signing. Record actual mirror publication and overview
-evidence on issue #153. [Mirror policy and recovery](docker-hub-mirror.md)
+evidence on issue #153. [Mirror policy and recovery](dockerhub.md)
 
 ## Docker MCP Registry
 

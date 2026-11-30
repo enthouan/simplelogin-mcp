@@ -8,7 +8,7 @@ import {
   checkHistoryDispatch,
   checkHistoryTags,
   historicalImages,
-} from '../.github/scripts/docker-hub-history.js';
+} from '../.github/scripts/dockerhub-history.js';
 import {
   compareVersions,
   copyImage,
@@ -16,7 +16,7 @@ import {
   planTag,
   publishTag,
   selectedRelease,
-} from '../.github/scripts/docker-hub-mirror.js';
+} from '../.github/scripts/dockerhub.js';
 import { type Identity, MissingContent } from '../.github/scripts/mirror-registry.js';
 import {
   originalToolNames,
@@ -577,8 +577,8 @@ describe('mirror workflow wiring', () => {
   const release = workflow('release');
   const mirror = workflow('dockerhub');
   const preview = mirror.jobs['preview']!;
-  const writer = mirror.jobs['mirror']!;
-  const caller = release.jobs['mirror']!;
+  const writer = mirror.jobs['dockerhub']!;
+  const caller = release.jobs['dockerhub']!;
   it('fans out from verified GHCR without granting publishing permissions to the secondary workflow', () => {
     expect(caller.uses).toBe('./.github/workflows/dockerhub.yml');
     expect(caller.needs).toBe('docker');
@@ -619,14 +619,14 @@ describe('mirror workflow wiring', () => {
     const steps = writer.steps!;
     const privileged = steps.filter((step) => JSON.stringify(step).includes('secrets.'));
     expect(privileged.map((step) => step.run)).toEqual([
-      'node .github/scripts/docker-hub-mirror.ts exact',
-      'node .github/scripts/docker-hub-mirror.ts latest',
-      'node .github/scripts/docker-hub-history.ts publish',
+      'node .github/scripts/dockerhub.ts exact',
+      'node .github/scripts/dockerhub.ts latest',
+      'node .github/scripts/dockerhub-history.ts publish',
     ]);
     expect(mirror.on['workflow_dispatch']?.inputs?.['include_history']?.default).toBe(false);
     expect(mirror.on['workflow_call']?.inputs?.['include_history']).toBeUndefined();
     const historySteps = [...preview.steps!, ...steps].filter((step) =>
-      /docker-hub-history\.ts|--history/.test(step.run ?? ''),
+      /dockerhub-history\.ts|--history/.test(step.run ?? ''),
     );
     expect(historySteps).toHaveLength(3);
     for (const step of historySteps)

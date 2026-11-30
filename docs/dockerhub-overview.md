@@ -13,4 +13,4 @@ Each mirror preserves the GHCR index digest, both platform images and their orig
 attestations. Releases through `1.0.0` carry provenance and have no SPDX SBOM. Starting with
 `1.0.1`, both platforms carry max-mode SLSA provenance and an SPDX SBOM. Through `1.0.2`,
 the built-in container health check requires HTTP mode. Starting with `1.0.3`, it also supports
-stdio. [Verification guide](https://github.com/enthouan/simplelogin-mcp/blob/main/docs/docker-hub-mirror.md)
+stdio. [Verification guide](https://github.com/enthouan/simplelogin-mcp/blob/main/docs/dockerhub.md)

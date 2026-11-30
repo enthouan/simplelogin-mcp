@@ -408,7 +408,7 @@ async function main() {
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   main().catch((error: unknown) => {
     summary(
-      `Docker Hub mirror failed. ${error instanceof Error ? error.message : 'Unknown error'}. See docs/docker-hub-mirror.md for mirror-only recovery.`,
+      `Docker Hub mirror failed. ${error instanceof Error ? error.message : 'Unknown error'}. See docs/dockerhub.md for mirror-only recovery.`,
     );
     process.exitCode = 1;
   });

@@ -23,7 +23,7 @@ tag, GitHub Release, GHCR, or roadmap housekeeping steps.
 - Docker Hub is a separate, approval-gated stable mirror. Confirm namespace ownership and
   environment setup, review the actual digest, ref and alias plan, and obtain approval for the
   concrete copy before releasing publisher credentials. Overview publication and historical
-  backfills each require explicit approval. Follow [the mirror runbook](../../../docs/docker-hub-mirror.md).
+  backfills each require explicit approval. Follow [the mirror runbook](../../../docs/dockerhub.md).
 - Use branch names like `release-v0.3.0`; the branch name intentionally includes `v` to match
   the tag and PR title.
 - Use the PR title and squash commit subject `vX.Y.Z`, with no `release` suffix. GitHub can derive
@@ -222,13 +222,13 @@ gh run view <tag-release-run-id> --repo enthouan/simplelogin-mcp --json jobs \
 Report the tag run's primary jobs and the Docker Hub preview/mirror separately. When only the
 secondary job fails or waits for approval, continue after the primary jobs and read-backs pass.
 Retry the mirror job by databaseId or dispatch `dockerhub.yml` on protected `main` with the
-selected tag, commit and verified digest as described in [mirror recovery](../../../docs/docker-hub-mirror.md#retry-an-interrupted-copy).
+selected tag, commit and verified digest as described in [mirror recovery](../../../docs/dockerhub.md#retry-an-interrupted-copy).
 Check the matching index, both platform digests, original attestations, native offline discovery
 and stable `latest` decision. Record an actual authorized copy, its verified retry and the published
 overview before closing #153. Keep owner provisioning and publication evidence distinct.
 The manual `include_history` option is scoped to the 13 pinned originals through v1.0.2 and
 requires the v1.0.5 recovery inputs. Verify the historical evidence and exact-tag decisions
-against the [original-image table](../../../docs/docker-hub-mirror.md#original-releases-through-102).
+against the [original-image table](../../../docs/dockerhub.md#original-releases-through-102).
 
 The tag workflow must include a successful `registry` job for the exact release. Before any image
 push, the read-only policy job validates version alignment, annotated tag identity, checkout/event

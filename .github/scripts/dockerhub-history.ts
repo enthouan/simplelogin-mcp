@@ -3,14 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import {
-  copyImage,
-  git,
-  planTag,
-  publishTag,
-  selectedRelease,
-  summary,
-} from './docker-hub-mirror.ts';
+import { copyImage, git, planTag, publishTag, selectedRelease, summary } from './dockerhub.ts';
 import {
   digestPattern,
   object,
@@ -26,7 +19,7 @@ export interface HistoricalImage extends Identity {
 }
 export const historicalImages: HistoricalImage[] = (
   JSON.parse(
-    readFileSync(new URL('../docker-hub-history.json', import.meta.url), 'utf8'),
+    readFileSync(new URL('../dockerhub-history.json', import.meta.url), 'utf8'),
   ) as unknown[]
 ).map((row) => {
   const { sourceTag, tagObject, revision, digest } = object(row);

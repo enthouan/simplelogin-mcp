@@ -28,7 +28,7 @@ Both registries serve the original `linux/amd64` and `linux/arm64` images.
    token in Docker Hub. For suspected exposure, deactivate it immediately, remove the affected
    secret and inspect the repository tags before permitting another write.
 
-Apply the reviewed [overview](docker-hub-overview.md) to the Docker Hub repository description
+Apply the reviewed [overview](dockerhub-overview.md) to the Docker Hub repository description
 only after separate approval. Read the rendered public Overview back and record its URL.
 
 ### Migrate from `docker-hub-mirror`
@@ -76,7 +76,7 @@ native platform. Metadata and attestation evidence covers both architectures.
 
 All mirror writes use one queued job concurrency group. GHCR has its own writer group and the
 Registry is a sibling of the mirror. Read the `release-policy`, `docker` and `registry` job
-conclusions when verifying primary publication. A pending approval or failure under `mirror`
+conclusions when verifying primary publication. A pending approval or failure under `dockerhub`
 has its own status. A successful primary publication can proceed to its GitHub Release while
 the maintainer recovers the secondary destination.
 
@@ -145,7 +145,7 @@ A preview or a pre-existing identical exact tag alone cannot demonstrate the ini
 
 ### Original releases through 1.0.2
 
-The one-time backfill covers the 13 releases in the [pinned list](../.github/docker-hub-history.json).
+The one-time backfill covers the 13 releases in the [pinned list](../.github/dockerhub-history.json).
 Every entry fixes the original Git tag object, source commit, GHCR tag and index digest.
 `v0.1.0` and `v0.2.0` used lightweight Git tags and included `v` in their GHCR tag.
 Docker Hub uses plain numeric tags for all versions.
