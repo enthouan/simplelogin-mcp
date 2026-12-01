@@ -10,7 +10,8 @@ import {
   publishTag,
   selectedRelease,
   summary,
-} from './docker-hub-mirror.ts';
+  verifiedPreviewTagObject,
+} from './dockerhub.ts';
 import {
   digestPattern,
   object,
@@ -18,7 +19,7 @@ import {
   revisionPattern,
   versionPattern,
 } from './mcp-registry.ts';
-import { type Identity, PublicRegistry, requirePublicHub } from './mirror-registry.ts';
+import { type Identity, PublicRegistry, requirePublicHub } from './dockerhub-registry.ts';
 
 export interface HistoricalImage extends Identity {
   sourceTag: string;
@@ -26,7 +27,7 @@ export interface HistoricalImage extends Identity {
 }
 export const historicalImages: HistoricalImage[] = (
   JSON.parse(
-    readFileSync(new URL('../docker-hub-history.json', import.meta.url), 'utf8'),
+    readFileSync(new URL('../dockerhub-history.json', import.meta.url), 'utf8'),
   ) as unknown[]
 ).map((row) => {
   const { sourceTag, tagObject, revision, digest } = object(row);
@@ -51,9 +52,13 @@ export function checkHistoryDispatch(env: NodeJS.ProcessEnv, run: typeof git) {
     anchor,
     'History is pinned to the approved v1.0.5 recovery',
   );
+  return { ...anchor, tagObject: verifiedPreviewTagObject(anchor.version, env, run) };
 }
 
-export function checkHistoryTags(images: HistoricalImage[], run: typeof git) {
+export function checkHistoryTags(
+  images: Pick<HistoricalImage, 'version' | 'revision' | 'tagObject'>[],
+  run: typeof git,
+) {
   const remote = new Map(
     run(['ls-remote', '--tags', 'origin', 'refs/tags/v*'])
       .split('\n')
@@ -73,8 +78,8 @@ export function checkHistoryTags(images: HistoricalImage[], run: typeof git) {
 
 async function history(mode: string) {
   assert(mode === 'preview' || mode === 'publish', 'Invalid historical operation');
-  checkHistoryDispatch(process.env, git);
-  checkHistoryTags(historicalImages, git);
+  const previewedAnchor = checkHistoryDispatch(process.env, git);
+  checkHistoryTags([previewedAnchor, ...historicalImages], git);
   await requirePublicHub();
   const source = new PublicRegistry('ghcr.io');
   const hub = new PublicRegistry('docker.io');
@@ -93,7 +98,7 @@ async function history(mode: string) {
       return platforms;
     };
     const deps = {
-      releases: () => checkHistoryTags([image], git),
+      releases: () => checkHistoryTags([previewedAnchor, image], git),
       tag: async (tag: string) => {
         assert.equal(tag, version, 'Historical writes are exact-version only');
         const existing = await hub.historicalTagDigest(tag);

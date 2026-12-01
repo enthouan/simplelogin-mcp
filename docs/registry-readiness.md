@@ -122,12 +122,12 @@ source pin or advance the Docker entry automatically with `package.json.version`
 
 ## Docker Hub distribution
 
-Stable release images can be mirrored byte-for-byte from GHCR to
+The Docker Hub workflow copies stable release images byte-for-byte from GHCR to
 `docker.io/enthouan/simplelogin-mcp`. Compare the index digest and the anonymous graph
-verification for both platforms in the mirror job summary. The official MCP Registry and
+verification for both platforms in the Docker Hub `publish` job summary. The official MCP Registry and
 installation defaults use GHCR. Docker Hub distribution is independent of Docker MCP Catalog
-acceptance and Docker-managed building or signing. Record actual mirror publication and overview
-evidence on issue #153. [Mirror policy and recovery](docker-hub-mirror.md)
+acceptance and Docker-managed building or signing. Closed issue #153 records the initial
+publication, verified retry and public overview. [Backfill evidence](https://github.com/enthouan/simplelogin-mcp/issues/153#issuecomment-7149641781) · [Docker Hub publishing policy and recovery](dockerhub.md)
 
 ## Docker MCP Registry
 
@@ -145,7 +145,7 @@ released source commit `810cdbaf161c085cfc7d5377d880cdd9ec92e848`. The Docker ex
 `test/registry.test.ts`, including the staged tools hash, deliberately follow neither
 `package.json.version` nor the current checkout's tool catalog automatically.
 See [the validation record](docker-mcp-validation.md) for the immutable digest, matching Docker Hub
-mirror, current Toolkit checks, and passing offline stdio health check. The owner approved this
+image, current Toolkit checks, and passing offline stdio health check. The owner approved this
 refresh from v1.0.2; [Docker PR #5609](https://github.com/docker/mcp-registry/pull/5609) tracks
 upstream checks and review. Docker Hub availability does not imply MCP Catalog acceptance.
 

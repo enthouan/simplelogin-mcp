@@ -13,7 +13,7 @@ import {
   getDefaultEnvironment,
 } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { TOOL_NAMES } from '../../src/tools/catalog.js';
-import { git } from './docker-hub-mirror.ts';
+import { git } from './dockerhub.ts';
 import {
   digestPattern,
   object,
@@ -251,7 +251,7 @@ async function main(): Promise<void> {
   if (image === '--history') {
     const host = process.argv[3];
     assert(host === 'ghcr.io' || host === 'docker.io', 'Unexpected historical registry');
-    const { historicalImages } = await import('./docker-hub-history.ts');
+    const { historicalImages } = await import('./dockerhub-history.ts');
     for (const { version, revision, digest } of historicalImages) {
       const expected =
         git(['ls-tree', '--name-only', revision, 'TOOL_CATALOG.md']) === 'TOOL_CATALOG.md'

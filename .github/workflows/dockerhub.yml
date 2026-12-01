@@ -1,4 +1,4 @@
-name: Docker Hub stable mirror
+name: dockerhub
 
 on:
   workflow_call:
@@ -52,6 +52,8 @@ jobs:
       startsWith(inputs.tag, 'v') && !contains(inputs.tag, '-') && !contains(inputs.tag, '+')))
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      tag-object: ${{ steps.preview.outputs.tag-object }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -63,7 +65,8 @@ jobs:
           node-version: 24
 
       - name: Verify selected source and preview exact and latest decisions
-        run: node .github/scripts/docker-hub-mirror.ts preview
+        id: preview
+        run: node .github/scripts/dockerhub.ts preview
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: github.event_name == 'workflow_dispatch'
@@ -80,17 +83,21 @@ jobs:
 
       - name: Preview the approved historical originals and exercise their native images
         if: github.event_name == 'workflow_dispatch' && inputs.include_history
+        env:
+          PREVIEW_TAG_OBJECT: ${{ steps.preview.outputs.tag-object }}
         run: |
           set -euo pipefail
-          node .github/scripts/docker-hub-history.ts preview
+          node .github/scripts/dockerhub-history.ts preview
           pnpm exec tsx .github/scripts/smoke-release-image.ts --history ghcr.io | tee -a "$GITHUB_STEP_SUMMARY"
 
-  mirror:
+  publish:
     needs: preview
     if: github.event_name == 'push' || inputs.publish
-    environment: docker-hub-mirror
+    environment: dockerhub
+    env:
+      PREVIEW_TAG_OBJECT: ${{ needs.preview.outputs.tag-object }}
     concurrency:
-      group: docker-hub-stable-mirror-${{ github.repository }}
+      group: dockerhub-publish-${{ github.repository }}
       cancel-in-progress: false
       queue: max
     runs-on: ubuntu-latest
@@ -118,7 +125,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(uname -m)" = x86_64
-          bin="$(mktemp -d "$RUNNER_TEMP/mirror-tool.XXXXXX")"
+          bin="$(mktemp -d "$RUNNER_TEMP/dockerhub-tool.XXXXXX")"
           echo "directory=$bin" >> "$GITHUB_OUTPUT"
           curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
             --connect-timeout 15 --max-time 120 \
@@ -129,11 +136,11 @@ jobs:
 
       - name: Copy or recover the exact tag and verify every destination descriptor
         env: &publisher
-          MIRROR_TEMP: ${{ steps.regctl.outputs.directory }}
+          DOCKERHUB_TEMP: ${{ steps.regctl.outputs.directory }}
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
           DOCKERHUB_CONFIRMED_REPOSITORY: ${{ vars.DOCKERHUB_CONFIRMED_REPOSITORY }}
-        run: node .github/scripts/docker-hub-mirror.ts exact
+        run: node .github/scripts/dockerhub.ts exact
 
       - name: Anonymously pull the Docker Hub digest and exercise native offline MCP
         run: |
@@ -142,12 +149,12 @@ jobs:
 
       - name: Recheck release ownership and verify stable latest
         env: *publisher
-        run: node .github/scripts/docker-hub-mirror.ts latest
+        run: node .github/scripts/dockerhub.ts latest
 
       - name: Copy the thirteen pinned historical exact tags and verify their original graphs
         if: github.event_name == 'workflow_dispatch' && inputs.include_history
         env: *publisher
-        run: node .github/scripts/docker-hub-history.ts publish
+        run: node .github/scripts/dockerhub-history.ts publish
 
       - name: Exercise the historical Docker Hub images anonymously on the native platform
         if: github.event_name == 'workflow_dispatch' && inputs.include_history
@@ -158,12 +165,12 @@ jobs:
       - name: Remove the job's temporary publisher files on every outcome
         if: always() && steps.regctl.outputs.directory != ''
         env:
-          MIRROR_TEMP: ${{ steps.regctl.outputs.directory }}
-        run: rm -rf -- "$MIRROR_TEMP"
+          DOCKERHUB_TEMP: ${{ steps.regctl.outputs.directory }}
+        run: rm -rf -- "$DOCKERHUB_TEMP"
 
       - name: Record independent secondary publication status
         if: always()
         env:
-          MIRROR_STATUS: ${{ job.status }}
+          DOCKERHUB_STATUS: ${{ job.status }}
         run: |
-          echo "Docker Hub mirror: $MIRROR_STATUS. See the release run's docker and registry jobs for primary publication. Recover only this mirror using docs/docker-hub-mirror.md." >> "$GITHUB_STEP_SUMMARY"
+          echo "Docker Hub publication status is $DOCKERHUB_STATUS. See the release run's docker and registry jobs for primary publication. For Docker Hub recovery, see docs/dockerhub.md." >> "$GITHUB_STEP_SUMMARY"

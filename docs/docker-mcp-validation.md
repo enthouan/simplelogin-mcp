@@ -9,8 +9,8 @@ not Docker acceptance, Docker-managed signing, or availability in the published 
 ## Candidate and image evidence
 
 - Primary image: `ghcr.io/enthouan/simplelogin-mcp:1.0.5`.
-- Secondary mirror: `docker.io/enthouan/simplelogin-mcp:1.0.5`;
-  [Docker Hub overview](https://hub.docker.com/r/enthouan/simplelogin-mcp).
+- The same image is available as `docker.io/enthouan/simplelogin-mcp:1.0.5`.
+  [Docker Hub overview](https://hub.docker.com/r/enthouan/simplelogin-mcp)
 - Released source: `810cdbaf161c085cfc7d5377d880cdd9ec92e848` (`v1.0.5`).
 - Shared index: `sha256:282b6580824c44dc1f229a9d16e7acf53201af4740ae8ca4ad7c82da4dde1a03`.
 - `linux/amd64`: `sha256:da7e5dcf9f6acdeae244713dd3330112e9411eb52f7db742017085442e301174`.
@@ -19,8 +19,8 @@ not Docker acceptance, Docker-managed signing, or availability in the published 
 Fresh anonymous reads of both registries verified the exact tag/index/source relationship,
 both platform manifests, configuration and layer bytes, ownership/version/license metadata,
 max-mode SLSA provenance, and native SPDX SBOMs with matching platform subjects.
-The checks used the read-only `PublicRegistry.tag()` and `PublicRegistry.verify()` helpers in
-`.github/scripts/mirror-registry.ts`. The complete verified graph is identical in both registries.
+The checks used the read-only `PublicRegistry.tag()` and `PublicRegistry.verify()` helpers.
+The complete verified graph is identical in both registries.
 No image was rebuilt or published for this refresh.
 
 ## Tool contract and health check

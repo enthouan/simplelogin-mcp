@@ -1,6 +1,6 @@
 name: release
 
-# Publish GHCR images on main/tags. Stable tags also publish Registry metadata and a Docker Hub mirror.
+# Publish GHCR images on main and tags. Stable tags also publish Registry metadata and copy the image to Docker Hub.
 on:
   push:
     branches: [main]
@@ -39,7 +39,7 @@ jobs:
 
   docker:
     needs: release-policy
-    # Release the GHCR writer lock before either downstream publication or mirror approval.
+    # Release the GHCR writer lock before Registry publication or Docker Hub approval.
     concurrency:
       group: release-publishing-${{ github.repository }}
       cancel-in-progress: false
@@ -212,7 +212,7 @@ jobs:
         if: always()
         run: node .github/scripts/mcp-registry.ts logout
 
-  mirror:
+  docker-hub:
     needs: docker
     if: >-
       github.repository == 'enthouan/simplelogin-mcp' &&
@@ -220,7 +220,7 @@ jobs:
       !contains(github.ref_name, '-') && !contains(github.ref_name, '+')
     permissions:
       contents: read
-    uses: ./.github/workflows/docker-hub-mirror.yml
+    uses: ./.github/workflows/dockerhub.yml
     with:
       tag: ${{ github.ref_name }}
       revision: ${{ needs.docker.outputs.revision }}

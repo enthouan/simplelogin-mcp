@@ -149,7 +149,7 @@ deployments. See the [Docker Compose guide](https://simplelogin-mcp.com/getting-
 before widening the host bind.
 
 Stable releases for `linux/amd64` and `linux/arm64` are also available on [Docker Hub](https://hub.docker.com/r/enthouan/simplelogin-mcp).
-See the [mirror's tag policy, availability checks and verification procedure](docs/docker-hub-mirror.md).
+See the [Docker Hub tag policy, availability checks and verification procedure](docs/dockerhub.md).
 
 ### Local Docker build
 

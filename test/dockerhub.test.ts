@@ -8,7 +8,7 @@ import {
   checkHistoryDispatch,
   checkHistoryTags,
   historicalImages,
-} from '../.github/scripts/docker-hub-history.js';
+} from '../.github/scripts/dockerhub-history.js';
 import {
   compareVersions,
   copyImage,
@@ -16,8 +16,9 @@ import {
   planTag,
   publishTag,
   selectedRelease,
-} from '../.github/scripts/docker-hub-mirror.js';
-import { type Identity, MissingContent } from '../.github/scripts/mirror-registry.js';
+  verifiedPreviewTagObject,
+} from '../.github/scripts/dockerhub.js';
+import { type Identity, MissingContent } from '../.github/scripts/dockerhub-registry.js';
 import {
   originalToolNames,
   releaseExpectations,
@@ -61,7 +62,7 @@ function releaseGit(args: string[]) {
   throw new Error('Unexpected Git command: ' + args.join(' '));
 }
 
-describe('mirror release identity', () => {
+describe('Docker Hub release identity', () => {
   it('binds the Docker outputs to a canonical annotated upstream push and validated release metadata', () => {
     expect(selectedRelease(env, releaseGit)).toEqual(selected);
     for (const overrides of [
@@ -87,7 +88,7 @@ describe('mirror release identity', () => {
     const dispatch = {
       ...env,
       GITHUB_EVENT_NAME: 'workflow_dispatch',
-      GITHUB_WORKFLOW_REF: `${repo}/.github/workflows/docker-hub-mirror.yml@refs/heads/main`,
+      GITHUB_WORKFLOW_REF: `${repo}/.github/workflows/dockerhub.yml@refs/heads/main`,
       GITHUB_REF: 'refs/heads/main',
       GITHUB_SHA: other.revision,
     };
@@ -106,6 +107,10 @@ describe('mirror release identity', () => {
       'refs/remotes/origin/main',
     ]);
     expect(() => selectedRelease({ ...dispatch, GITHUB_REF: 'refs/heads/topic' }, run)).toThrow();
+    const releaseWorkflowOnMain = `${repo}/.github/workflows/release.yml@refs/heads/main`;
+    expect(() =>
+      selectedRelease({ ...dispatch, GITHUB_WORKFLOW_REF: releaseWorkflowOnMain }, run),
+    ).toThrow('Unexpected recovery workflow');
     expect(() => selectedRelease(dispatch, releaseGit)).toThrow('implementation');
     for (const [command, value] of [
       ['cat-file', 'commit'],
@@ -118,13 +123,13 @@ describe('mirror release identity', () => {
   });
 
   it('uses fresh remote annotated stable tags on protected main, including releases without a GitHub Release', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'mirror-tag-test-'));
+    const dir = mkdtempSync(join(tmpdir(), 'dockerhub-tag-test-'));
     const git = (args: string[]) =>
       execFileSync(
         'git',
         [
           '-c',
-          'user.name=Mirror test',
+          'user.name=Docker Hub test',
           '-c',
           'user.email=test@example.invalid',
           '-c',
@@ -143,6 +148,10 @@ describe('mirror release identity', () => {
       git(['commit', '--allow-empty', '-m', 'selected']);
       const sha = git(['rev-parse', 'HEAD']);
       git(['tag', '-a', 'v' + version, '-m', 'selected']);
+      const ref = `refs/tags/v${version}`;
+      const tagObject = git(['rev-parse', ref]);
+      const preview = { PREVIEW_TAG_OBJECT: tagObject };
+      const releases = () => freshReleases({ ...selected, revision: sha }, tagObject, git);
       git(['tag', '-a', 'v2.0.0', '-m', 'missing metadata']);
       writeFileSync(
         join(dir, 'server.json'),
@@ -161,18 +170,29 @@ describe('mirror release identity', () => {
       git(['switch', '-c', 'unmerged']);
       git(['commit', '--allow-empty', '-m', 'unmerged']);
       git(['tag', '-a', 'v5.0.0', '-m', 'other branch']);
-      expect([...freshReleases({ ...selected, revision: sha }, git).keys()].sort()).toEqual([
-        '1.10.0',
-        version,
-      ]);
+      expect([...releases().keys()].sort()).toEqual(['1.10.0', version]);
+      expect(verifiedPreviewTagObject(version, preview, git)).toBe(tagObject);
+      git(['tag', '-f', '-a', 'v' + version, sha, '-m', 'replacement annotation']);
+      expect(git(['rev-parse', `${ref}^{commit}`])).toBe(sha);
+      expect(git(['rev-parse', ref])).not.toBe(tagObject);
+      expect(() => verifiedPreviewTagObject(version, preview, git)).toThrow('differs from preview');
+      expect(releases).toThrow('Selected annotated tag object changed');
       git(['tag', '-d', 'v' + version]);
-      expect(() => freshReleases({ ...selected, revision: sha }, git)).toThrow(
-        'missing or changed',
-      );
+      expect(releases).toThrow('missing or changed');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+  it.each([undefined, '', 'refs/tags/v1.9.9'])(
+    'requires a full preview tag object for publishing (%s)',
+    (pin) => {
+      const run = vi.fn();
+      expect(() => verifiedPreviewTagObject(version, { PREVIEW_TAG_OBJECT: pin }, run)).toThrow(
+        'Missing or invalid previewed tag object',
+      );
+      expect(run).not.toHaveBeenCalled();
+    },
+  );
 });
 
 function state(initial: Record<string, Identity> = {}) {
@@ -227,13 +247,16 @@ describe('pinned historical originals', () => {
       ...env,
       GITHUB_EVENT_NAME: 'workflow_dispatch',
       GITHUB_REF: 'refs/heads/main',
-      GITHUB_WORKFLOW_REF: `${repo}/.github/workflows/docker-hub-mirror.yml@refs/heads/main`,
+      GITHUB_WORKFLOW_REF: `${repo}/.github/workflows/dockerhub.yml@refs/heads/main`,
       RELEASE_TAG: 'v1.0.5',
+      PREVIEW_TAG_OBJECT: 'c'.repeat(40),
       RELEASE_COMMIT: '810cdbaf161c085cfc7d5377d880cdd9ec92e848',
       RELEASE_IMAGE_DIGEST:
         'sha256:282b6580824c44dc1f229a9d16e7acf53201af4740ae8ca4ad7c82da4dde1a03',
     };
     const run = (args: string[]) => {
+      if (args[0] === 'rev-parse' && args[1] === 'refs/tags/v1.0.5')
+        return anchor.PREVIEW_TAG_OBJECT;
       if (args[0] === 'rev-parse')
         return args[1] === 'HEAD' ? env.GITHUB_SHA : anchor.RELEASE_COMMIT;
       if (args[1] === anchor.RELEASE_COMMIT + ':server.json')
@@ -245,13 +268,14 @@ describe('pinned historical originals', () => {
       if (args[1] === anchor.RELEASE_COMMIT + ':package.json') return '{"version":"1.0.5"}';
       return releaseGit(args);
     };
-    expect(() => checkHistoryDispatch(anchor, run)).not.toThrow();
+    expect(checkHistoryDispatch(anchor, run).tagObject).toBe(anchor.PREVIEW_TAG_OBJECT);
     for (const overrides of [
       { GITHUB_EVENT_NAME: 'push' },
       { GITHUB_REF: 'refs/heads/feature' },
       { RELEASE_TAG: 'v1.0.6' },
       { RELEASE_COMMIT: other.revision },
       { RELEASE_IMAGE_DIGEST: other.digest },
+      { PREVIEW_TAG_OBJECT: other.revision },
     ])
       expect(() => checkHistoryDispatch({ ...anchor, ...overrides }, run)).toThrow();
   });
@@ -442,7 +466,7 @@ describe('immutable exact tags and stable latest', () => {
 describe('publisher and anonymous smoke isolation', () => {
   const publisher = {
     DOCKERHUB_CONFIRMED_REPOSITORY: 'docker.io/' + repo,
-    DOCKERHUB_USERNAME: 'mirror-account',
+    DOCKERHUB_USERNAME: 'test-publisher',
     DOCKERHUB_TOKEN: 'synthetic-token',
     DOCKER_CONFIG: '/unrelated',
     PATH: process.env['PATH'],
@@ -488,10 +512,23 @@ describe('publisher and anonymous smoke isolation', () => {
         ]);
     },
   );
-  it('fails before login when owner confirmation or credentials are missing', () => {
-    for (const key of ['DOCKERHUB_CONFIRMED_REPOSITORY', 'DOCKERHUB_TOKEN', 'DOCKERHUB_USERNAME']) {
+  it.each(['', 'docker.io/enthouan/another-repo'])(
+    'reports the required destination before invoking regctl when confirmation is %j',
+    (confirmation) => {
       const run = vi.fn();
-      expect(() => copyImage(selected, version, { ...publisher, [key]: '' }, run)).toThrow();
+      const env = { ...publisher, DOCKERHUB_CONFIRMED_REPOSITORY: confirmation };
+      expect(() => copyImage(selected, version, env, run)).toThrow(
+        `DOCKERHUB_CONFIRMED_REPOSITORY=docker.io/${repo}`,
+      );
+      expect(run).not.toHaveBeenCalled();
+    },
+  );
+  it('fails before login when publisher credentials are missing', () => {
+    for (const key of ['DOCKERHUB_TOKEN', 'DOCKERHUB_USERNAME']) {
+      const run = vi.fn();
+      expect(() => copyImage(selected, version, { ...publisher, [key]: '' }, run)).toThrow(
+        'Provision DOCKERHUB_USERNAME and DOCKERHUB_TOKEN in the dockerhub environment',
+      );
       expect(run).not.toHaveBeenCalled();
     }
   });
@@ -543,6 +580,7 @@ describe('publisher and anonymous smoke isolation', () => {
 });
 
 interface Step {
+  id?: string;
   uses?: string;
   run?: string;
   if?: string;
@@ -558,25 +596,42 @@ interface Job {
   concurrency?: { group: string };
   with?: Record<string, string>;
   steps?: Step[];
+  outputs?: Record<string, string>;
+  env?: Record<string, string>;
 }
 function workflow(name: string) {
   return parse(
     readFileSync(new URL(`../.github/workflows/${name}.yml`, import.meta.url), 'utf8'),
   ) as {
+    name: string;
     on: Record<string, { inputs?: Record<string, { default?: boolean }> }>;
     jobs: Record<string, Job>;
     permissions: Record<string, string>;
     concurrency?: unknown;
   };
 }
-describe('mirror workflow wiring', () => {
+describe('Docker Hub workflow wiring', () => {
   const release = workflow('release');
-  const mirror = workflow('docker-hub-mirror');
-  const preview = mirror.jobs['preview']!;
-  const writer = mirror.jobs['mirror']!;
-  const caller = release.jobs['mirror']!;
+  const dockerhub = workflow('dockerhub');
+  const preview = dockerhub.jobs['preview']!;
+  const writer = dockerhub.jobs['publish']!;
+  const caller = release.jobs['docker-hub']!;
+  it('passes the verified preview tag object to every writer and the historical preview', () => {
+    const stepOutput = '${{ steps.preview.outputs.tag-object }}';
+    expect(preview.steps?.find((step) => step.id === 'preview')?.run).toBe(
+      'node .github/scripts/dockerhub.ts preview',
+    );
+    expect(preview.outputs?.['tag-object']).toBe(stepOutput);
+    expect(
+      preview.steps?.find((step) => step.run?.includes('dockerhub-history.ts preview'))?.env?.[
+        'PREVIEW_TAG_OBJECT'
+      ],
+    ).toBe(stepOutput);
+    expect(writer.env?.['PREVIEW_TAG_OBJECT']).toBe('${{ needs.preview.outputs.tag-object }}');
+  });
   it('fans out from verified GHCR without granting publishing permissions to the secondary workflow', () => {
-    expect(caller.uses).toBe('./.github/workflows/docker-hub-mirror.yml');
+    expect(dockerhub.name).toBe('dockerhub');
+    expect(caller.uses).toBe('./.github/workflows/dockerhub.yml');
     expect(caller.needs).toBe('docker');
     expect(release.jobs['registry']?.needs).toBe('docker');
     expect(caller.if).toBe(release.jobs['registry']?.if);
@@ -586,43 +641,51 @@ describe('mirror workflow wiring', () => {
       digest: '${{ needs.docker.outputs.digest }}',
     });
     expect(caller.permissions).toEqual({ contents: 'read' });
-    expect(mirror.permissions).toEqual({ contents: 'read' });
-    expect(JSON.stringify([caller, mirror])).not.toMatch(
+    expect(dockerhub.permissions).toEqual({ contents: 'read' });
+    expect(JSON.stringify([caller, dockerhub])).not.toMatch(
       /continue-on-error|secrets: inherit|id-token|packages: write/,
     );
   });
   it('routes retries and backfills through a single writer with a distinct lock from GHCR', () => {
-    expect(Object.keys(mirror.on).sort()).toEqual(['workflow_call', 'workflow_dispatch']);
-    expect(mirror.on['workflow_dispatch']?.inputs?.['publish']?.default).toBe(false);
+    expect(Object.keys(dockerhub.on).sort()).toEqual(['workflow_call', 'workflow_dispatch']);
+    expect(dockerhub.on['workflow_dispatch']?.inputs?.['publish']?.default).toBe(false);
     expect(preview.if).toContain("github.repository == 'enthouan/simplelogin-mcp'");
     expect(preview.if).toContain("github.ref == 'refs/heads/main'");
     expect(writer.needs).toBe('preview');
     expect(writer.if).toBe("github.event_name == 'push' || inputs.publish");
     expect(release.concurrency).toBeUndefined();
-    expect(mirror.concurrency).toBeUndefined();
+    expect(dockerhub.concurrency).toBeUndefined();
     expect(writer.concurrency).toEqual({
-      group: 'docker-hub-stable-mirror-${{ github.repository }}',
+      group: 'dockerhub-publish-${{ github.repository }}',
       'cancel-in-progress': false,
       queue: 'max',
     });
     expect(writer.concurrency?.group).not.toBe(release.jobs['docker']?.concurrency?.group);
-    expect(JSON.stringify(mirror)).not.toMatch(
+    expect(JSON.stringify(dockerhub)).not.toMatch(
       /build-push-action|mcp-publisher|mcp-registry\.ts publish|docker build /,
     );
   });
   it('keeps owner credentials in the writer steps, with trusted checkout, installation and preview first', () => {
-    expect(writer.environment).toBe('docker-hub-mirror');
+    expect(writer.environment).toBe('dockerhub');
     const steps = writer.steps!;
     const privileged = steps.filter((step) => JSON.stringify(step).includes('secrets.'));
     expect(privileged.map((step) => step.run)).toEqual([
-      'node .github/scripts/docker-hub-mirror.ts exact',
-      'node .github/scripts/docker-hub-mirror.ts latest',
-      'node .github/scripts/docker-hub-history.ts publish',
+      'node .github/scripts/dockerhub.ts exact',
+      'node .github/scripts/dockerhub.ts latest',
+      'node .github/scripts/dockerhub-history.ts publish',
     ]);
-    expect(mirror.on['workflow_dispatch']?.inputs?.['include_history']?.default).toBe(false);
-    expect(mirror.on['workflow_call']?.inputs?.['include_history']).toBeUndefined();
+    for (const step of privileged) {
+      expect(step.env).toEqual({
+        DOCKERHUB_TEMP: '${{ steps.regctl.outputs.directory }}',
+        DOCKERHUB_USERNAME: '${{ secrets.DOCKERHUB_USERNAME }}',
+        DOCKERHUB_TOKEN: '${{ secrets.DOCKERHUB_TOKEN }}',
+        DOCKERHUB_CONFIRMED_REPOSITORY: '${{ vars.DOCKERHUB_CONFIRMED_REPOSITORY }}',
+      });
+    }
+    expect(dockerhub.on['workflow_dispatch']?.inputs?.['include_history']?.default).toBe(false);
+    expect(dockerhub.on['workflow_call']?.inputs?.['include_history']).toBeUndefined();
     const historySteps = [...preview.steps!, ...steps].filter((step) =>
-      /docker-hub-history\.ts|--history/.test(step.run ?? ''),
+      /dockerhub-history\.ts|--history/.test(step.run ?? ''),
     );
     expect(historySteps).toHaveLength(3);
     for (const step of historySteps)
@@ -651,8 +714,8 @@ describe('mirror workflow wiring', () => {
       preview.steps?.find((step) => step.run?.includes('smoke-release-image.ts "ghcr.io/'))?.if,
     ).toBe("github.event_name == 'workflow_dispatch'");
     expect(steps.at(-1)?.if).toBe('always()');
-    const cleanup = steps.find((step) => step.run === 'rm -rf -- "$MIRROR_TEMP"');
+    const cleanup = steps.find((step) => step.run === 'rm -rf -- "$DOCKERHUB_TEMP"');
     expect(cleanup?.if).toContain('always()');
-    expect(cleanup?.env?.['MIRROR_TEMP']).toBe('${{ steps.regctl.outputs.directory }}');
+    expect(cleanup?.env?.['DOCKERHUB_TEMP']).toBe('${{ steps.regctl.outputs.directory }}');
   });
 });

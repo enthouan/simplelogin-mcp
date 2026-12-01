@@ -4,7 +4,7 @@ This is the public maintainer checklist for publishing `simplelogin-mcp`. The re
 protected `main` branch, pull-request validation, semver tags, GitHub Releases, and GHCR images.
 Stable release tags also publish the matching `server.json` to the official MCP Registry after the
 tagged Docker image is published and verified.
-The independent [Docker Hub mirror](docker-hub-mirror.md) copies the verified stable image
+The [Docker Hub publishing workflow](dockerhub.md) copies the verified stable image
 after a maintainer reviews the destination, digest and proposed tags.
 
 The durable [image trust policy](registry-readiness.md#supply-chain-and-image-trust) requires every
@@ -189,7 +189,7 @@ Image writers are serialized across main and release tags, with pending runs que
 replacing each other using GitHub's documented
 [`queue: max` concurrency setting](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency).
 The current actionlint v1.7.12 schema does not yet recognize `queue`; when using that version,
-lint the two writer workflows with `actionlint -ignore '^unexpected key "queue" for "concurrency" section' .github/workflows/{release,docker-hub-mirror}.yml`
+lint the two writer workflows with `actionlint -ignore '^unexpected key "queue" for "concurrency" section' .github/workflows/{release,dockerhub}.yml`
 and lint the other workflows normally. The workflow contract tests separately require the exact
 queue configuration. Remove this narrow compatibility exception when actionlint supports it.
 
@@ -362,13 +362,13 @@ has successfully authenticated with GitHub OIDC, published its new Registry vers
 the exact-version read-back. Local validation, green PR checks and an existing-entry no-op do not
 prove that production write path. Record the tag run, version URL and image digest as evidence.
 
-## Docker Hub mirror status
+## Docker Hub publishing status
 
 Report the tag run's `release-policy`, `docker` and `registry` conclusions separately from the
-Docker Hub preview and mirror. A secondary publication failure turns the overall run red. When
+Docker Hub `preview` and `publish` jobs. A secondary publication failure turns the overall run red. When
 the primary jobs and read-backs have succeeded, continue the approved GitHub Release and recover
-the mirror independently. The GHCR writer releases its lock before the mirror waits for approval.
-Use the [mirror-only retry, approved backfill and overview procedure](docker-hub-mirror.md).
+the Docker Hub publication independently. The GHCR writer releases its lock before Docker Hub approval.
+Use the [Docker Hub retry, approved backfill and overview procedure](dockerhub.md).
 For the 13 original releases through v1.0.2, the manual backfill verifies the pinned digests,
 original per-platform attestations and HTTP health checks. New releases use the full release gate.
 
