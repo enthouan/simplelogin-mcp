@@ -492,10 +492,23 @@ describe('publisher and anonymous smoke isolation', () => {
         ]);
     },
   );
-  it('fails before login when owner confirmation or credentials are missing', () => {
-    for (const key of ['DOCKERHUB_CONFIRMED_REPOSITORY', 'DOCKERHUB_TOKEN', 'DOCKERHUB_USERNAME']) {
+  it.each(['', 'docker.io/enthouan/another-repo'])(
+    'reports the required destination before invoking regctl when confirmation is %j',
+    (confirmation) => {
       const run = vi.fn();
-      expect(() => copyImage(selected, version, { ...publisher, [key]: '' }, run)).toThrow();
+      const env = { ...publisher, DOCKERHUB_CONFIRMED_REPOSITORY: confirmation };
+      expect(() => copyImage(selected, version, env, run)).toThrow(
+        `DOCKERHUB_CONFIRMED_REPOSITORY=docker.io/${repo}`,
+      );
+      expect(run).not.toHaveBeenCalled();
+    },
+  );
+  it('fails before login when publisher credentials are missing', () => {
+    for (const key of ['DOCKERHUB_TOKEN', 'DOCKERHUB_USERNAME']) {
+      const run = vi.fn();
+      expect(() => copyImage(selected, version, { ...publisher, [key]: '' }, run)).toThrow(
+        'Provision DOCKERHUB_USERNAME and DOCKERHUB_TOKEN in the dockerhub environment',
+      );
       expect(run).not.toHaveBeenCalled();
     }
   });
@@ -607,7 +620,7 @@ describe('Docker Hub workflow wiring', () => {
     expect(release.concurrency).toBeUndefined();
     expect(dockerhub.concurrency).toBeUndefined();
     expect(writer.concurrency).toEqual({
-      group: 'docker-hub-stable-mirror-${{ github.repository }}',
+      group: 'dockerhub-publish-${{ github.repository }}',
       'cancel-in-progress': false,
       queue: 'max',
     });
@@ -625,6 +638,14 @@ describe('Docker Hub workflow wiring', () => {
       'node .github/scripts/dockerhub.ts latest',
       'node .github/scripts/dockerhub-history.ts publish',
     ]);
+    for (const step of privileged) {
+      expect(step.env).toEqual({
+        DOCKERHUB_TEMP: '${{ steps.regctl.outputs.directory }}',
+        DOCKERHUB_USERNAME: '${{ secrets.DOCKERHUB_USERNAME }}',
+        DOCKERHUB_TOKEN: '${{ secrets.DOCKERHUB_TOKEN }}',
+        DOCKERHUB_CONFIRMED_REPOSITORY: '${{ vars.DOCKERHUB_CONFIRMED_REPOSITORY }}',
+      });
+    }
     expect(dockerhub.on['workflow_dispatch']?.inputs?.['include_history']?.default).toBe(false);
     expect(dockerhub.on['workflow_call']?.inputs?.['include_history']).toBeUndefined();
     const historySteps = [...preview.steps!, ...steps].filter((step) =>

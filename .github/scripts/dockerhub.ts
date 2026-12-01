@@ -306,7 +306,7 @@ export function copyImage(
   );
   assert(
     env['DOCKERHUB_CONFIRMED_REPOSITORY'] === destination,
-    'Owner must confirm the public Docker Hub repository before enabling writes',
+    `Set DOCKERHUB_CONFIRMED_REPOSITORY=${destination} in the dockerhub environment after confirming ownership`,
   );
   const user = env['DOCKERHUB_USERNAME'];
   const token = env['DOCKERHUB_TOKEN'];

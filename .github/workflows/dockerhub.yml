@@ -90,8 +90,7 @@ jobs:
     if: github.event_name == 'push' || inputs.publish
     environment: dockerhub
     concurrency:
-      # Historical workflow revisions also use this key to serialize Docker Hub writes.
-      group: docker-hub-stable-mirror-${{ github.repository }}
+      group: dockerhub-publish-${{ github.repository }}
       cancel-in-progress: false
       queue: max
     runs-on: ubuntu-latest

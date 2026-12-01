@@ -29,29 +29,35 @@ Both registries serve the original `linux/amd64` and `linux/arm64` images.
    secret and inspect the repository tags before permitting another write.
 
 Apply the reviewed [overview](dockerhub-overview.md) to the Docker Hub repository description
-only after separate approval. Read the rendered public Overview back and record its URL.
+after separate approval. If updating the public overview before a runbook rename lands on
+`main`, link to the reviewed commit so the verification guide works through the cutover.
+Read the rendered public overview back and open its verification link.
 
-### Migrate from the previous environment
+### Environment and queue cutover
 
 Provision `dockerhub` before merging the workflow change. GitHub has no documented in-place
 rename, and referencing a missing environment can create it without protection rules.
 [GitHub environment settings](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)
 
-1. Check for pending approvals and in-progress deployments. Compare the source environment's
-   current settings with the setup above. Apply its protections to `dockerhub` first, then set
-   the confirmed repository variable.
+1. Apply the protections above to `dockerhub`, then set its confirmed repository variable.
 2. Have the owner set `DOCKERHUB_USERNAME` and supply `DOCKERHUB_TOKEN` from its original secure
    storage using the local interactive prompt from
    `gh secret set DOCKERHUB_TOKEN --repo enthouan/simplelogin-mcp --env dockerhub`.
    GitHub exposes only secret metadata. If the token is unavailable, obtain separate approval for
-   a new Docker Hub token with the permissions above and keep the old credential valid for reruns.
-3. Read back both environments' reviewers, self-review and bypass settings, wait timer, custom
-   protection rules, branch and tag policies, variable values and secret names. Have the owner
-   confirm the credential source and scope before authorizing the workflow switch.
+   a replacement with the permissions above.
+3. Read back the destination's reviewers, self-review and bypass settings, wait timer, custom
+   protection rules, branch and tag policies, variable value and secret names. Confirm the
+   credential source and scope with the owner. Keep both publishing secrets and the
+   destination variable scoped to the environment.
+4. Before merging the queue change, check for queued, running or waiting jobs that could
+   publish through the previous queue. Let them finish, or cancel them with owner approval.
+   Confirm that the old workflow can no longer obtain publishing credentials, including
+   through a rerun. Recover older releases with the current workflow on reviewed `main`.
+   Historical deployment records retain their original names.
 
-Keep the previous environment protected until the workflow change is on `main` and any pending
-deployments have finished. At retirement, check which runs and release tags still reference it.
-Historical deployment entries may retain the old name.
+For a rollback, drain the current queue first and verify the target environment's protections,
+allowed refs, confirmed repository and credentials. Switch the workflow through a reviewed PR.
+Restoring credentials to an old environment can also enable historical reruns.
 
 ## What a release copies
 
@@ -74,7 +80,8 @@ must pass with `--network=none`, `--pull=never` and synthetic credentials. The t
 from the selected commit's generated `TOOL_CATALOG.md`. Runtime evidence covers the runner's
 native platform. Metadata and attestation evidence covers both architectures.
 
-All Docker Hub writes use one queued job concurrency group. GHCR has its own writer group.
+All Docker Hub writes share the `dockerhub-publish-${{ github.repository }}` concurrency group.
+GHCR has its own writer group.
 The `registry` and `docker-hub` jobs both depend on `docker`. Read the `release-policy`, `docker`
 and `registry` job conclusions when verifying primary publication. The `docker-hub` job calls `preview` and
 `publish`. A pending approval or failure in `publish` has its own status.
