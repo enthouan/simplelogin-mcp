@@ -16,6 +16,7 @@ import {
   planTag,
   publishTag,
   selectedRelease,
+  verifiedPreviewTagObject,
 } from '../.github/scripts/dockerhub.js';
 import { type Identity, MissingContent } from '../.github/scripts/dockerhub-registry.js';
 import {
@@ -147,6 +148,10 @@ describe('Docker Hub release identity', () => {
       git(['commit', '--allow-empty', '-m', 'selected']);
       const sha = git(['rev-parse', 'HEAD']);
       git(['tag', '-a', 'v' + version, '-m', 'selected']);
+      const ref = `refs/tags/v${version}`;
+      const tagObject = git(['rev-parse', ref]);
+      const preview = { PREVIEW_TAG_OBJECT: tagObject };
+      const releases = () => freshReleases({ ...selected, revision: sha }, tagObject, git);
       git(['tag', '-a', 'v2.0.0', '-m', 'missing metadata']);
       writeFileSync(
         join(dir, 'server.json'),
@@ -165,18 +170,29 @@ describe('Docker Hub release identity', () => {
       git(['switch', '-c', 'unmerged']);
       git(['commit', '--allow-empty', '-m', 'unmerged']);
       git(['tag', '-a', 'v5.0.0', '-m', 'other branch']);
-      expect([...freshReleases({ ...selected, revision: sha }, git).keys()].sort()).toEqual([
-        '1.10.0',
-        version,
-      ]);
+      expect([...releases().keys()].sort()).toEqual(['1.10.0', version]);
+      expect(verifiedPreviewTagObject(version, preview, git)).toBe(tagObject);
+      git(['tag', '-f', '-a', 'v' + version, sha, '-m', 'replacement annotation']);
+      expect(git(['rev-parse', `${ref}^{commit}`])).toBe(sha);
+      expect(git(['rev-parse', ref])).not.toBe(tagObject);
+      expect(() => verifiedPreviewTagObject(version, preview, git)).toThrow('differs from preview');
+      expect(releases).toThrow('Selected annotated tag object changed');
       git(['tag', '-d', 'v' + version]);
-      expect(() => freshReleases({ ...selected, revision: sha }, git)).toThrow(
-        'missing or changed',
-      );
+      expect(releases).toThrow('missing or changed');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+  it.each([undefined, '', 'refs/tags/v1.9.9'])(
+    'requires a full preview tag object for publishing (%s)',
+    (pin) => {
+      const run = vi.fn();
+      expect(() => verifiedPreviewTagObject(version, { PREVIEW_TAG_OBJECT: pin }, run)).toThrow(
+        'Missing or invalid previewed tag object',
+      );
+      expect(run).not.toHaveBeenCalled();
+    },
+  );
 });
 
 function state(initial: Record<string, Identity> = {}) {
@@ -233,11 +249,14 @@ describe('pinned historical originals', () => {
       GITHUB_REF: 'refs/heads/main',
       GITHUB_WORKFLOW_REF: `${repo}/.github/workflows/dockerhub.yml@refs/heads/main`,
       RELEASE_TAG: 'v1.0.5',
+      PREVIEW_TAG_OBJECT: 'c'.repeat(40),
       RELEASE_COMMIT: '810cdbaf161c085cfc7d5377d880cdd9ec92e848',
       RELEASE_IMAGE_DIGEST:
         'sha256:282b6580824c44dc1f229a9d16e7acf53201af4740ae8ca4ad7c82da4dde1a03',
     };
     const run = (args: string[]) => {
+      if (args[0] === 'rev-parse' && args[1] === 'refs/tags/v1.0.5')
+        return anchor.PREVIEW_TAG_OBJECT;
       if (args[0] === 'rev-parse')
         return args[1] === 'HEAD' ? env.GITHUB_SHA : anchor.RELEASE_COMMIT;
       if (args[1] === anchor.RELEASE_COMMIT + ':server.json')
@@ -249,13 +268,14 @@ describe('pinned historical originals', () => {
       if (args[1] === anchor.RELEASE_COMMIT + ':package.json') return '{"version":"1.0.5"}';
       return releaseGit(args);
     };
-    expect(() => checkHistoryDispatch(anchor, run)).not.toThrow();
+    expect(checkHistoryDispatch(anchor, run).tagObject).toBe(anchor.PREVIEW_TAG_OBJECT);
     for (const overrides of [
       { GITHUB_EVENT_NAME: 'push' },
       { GITHUB_REF: 'refs/heads/feature' },
       { RELEASE_TAG: 'v1.0.6' },
       { RELEASE_COMMIT: other.revision },
       { RELEASE_IMAGE_DIGEST: other.digest },
+      { PREVIEW_TAG_OBJECT: other.revision },
     ])
       expect(() => checkHistoryDispatch({ ...anchor, ...overrides }, run)).toThrow();
   });
@@ -560,6 +580,7 @@ describe('publisher and anonymous smoke isolation', () => {
 });
 
 interface Step {
+  id?: string;
   uses?: string;
   run?: string;
   if?: string;
@@ -575,6 +596,8 @@ interface Job {
   concurrency?: { group: string };
   with?: Record<string, string>;
   steps?: Step[];
+  outputs?: Record<string, string>;
+  env?: Record<string, string>;
 }
 function workflow(name: string) {
   return parse(
@@ -593,6 +616,19 @@ describe('Docker Hub workflow wiring', () => {
   const preview = dockerhub.jobs['preview']!;
   const writer = dockerhub.jobs['publish']!;
   const caller = release.jobs['docker-hub']!;
+  it('passes the verified preview tag object to every writer and the historical preview', () => {
+    const stepOutput = '${{ steps.preview.outputs.tag-object }}';
+    expect(preview.steps?.find((step) => step.id === 'preview')?.run).toBe(
+      'node .github/scripts/dockerhub.ts preview',
+    );
+    expect(preview.outputs?.['tag-object']).toBe(stepOutput);
+    expect(
+      preview.steps?.find((step) => step.run?.includes('dockerhub-history.ts preview'))?.env?.[
+        'PREVIEW_TAG_OBJECT'
+      ],
+    ).toBe(stepOutput);
+    expect(writer.env?.['PREVIEW_TAG_OBJECT']).toBe('${{ needs.preview.outputs.tag-object }}');
+  });
   it('fans out from verified GHCR without granting publishing permissions to the secondary workflow', () => {
     expect(dockerhub.name).toBe('dockerhub');
     expect(caller.uses).toBe('./.github/workflows/dockerhub.yml');

@@ -52,6 +52,8 @@ jobs:
       startsWith(inputs.tag, 'v') && !contains(inputs.tag, '-') && !contains(inputs.tag, '+')))
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      tag-object: ${{ steps.preview.outputs.tag-object }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -63,6 +65,7 @@ jobs:
           node-version: 24
 
       - name: Verify selected source and preview exact and latest decisions
+        id: preview
         run: node .github/scripts/dockerhub.ts preview
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -80,6 +83,8 @@ jobs:
 
       - name: Preview the approved historical originals and exercise their native images
         if: github.event_name == 'workflow_dispatch' && inputs.include_history
+        env:
+          PREVIEW_TAG_OBJECT: ${{ steps.preview.outputs.tag-object }}
         run: |
           set -euo pipefail
           node .github/scripts/dockerhub-history.ts preview
@@ -89,6 +94,8 @@ jobs:
     needs: preview
     if: github.event_name == 'push' || inputs.publish
     environment: dockerhub
+    env:
+      PREVIEW_TAG_OBJECT: ${{ needs.preview.outputs.tag-object }}
     concurrency:
       group: dockerhub-publish-${{ github.repository }}
       cancel-in-progress: false

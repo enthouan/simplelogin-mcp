@@ -64,7 +64,9 @@ Restoring credentials to an old environment can also enable historical reruns.
 After verifying the GHCR image, attestations and offline discovery, the release workflow passes the
 index digest and source revision to `dockerhub.yml`. The read-only preview identifies the
 working directory, workflow/ref, commit, digest, destination tags, current digests and planned
-actions. Review it before approving the environment deployment for that copy.
+actions. It also records the annotated tag's Git object ID. Review it before approving the
+environment deployment. The writer checks that object ID against its checkout and the remote tag
+before copying. Re-creating the tag on the same commit requires a fresh preview and approval.
 
 The writer copies from the GHCR **digest** with checksum-pinned regctl and `image copy
 --force-recursive`. This follows every child of the original index, including BuildKit's
@@ -147,9 +149,10 @@ gh run view "$RUN_ID" --repo "$repo" --json headSha,attempt,jobs,url
 
 Record the original and destination index and both platform digests, the release tag and commit,
 run URL, attempt and job, anonymous graph verification, native smoke, exact-tag retry and final
-`latest` read-back. Record the primary jobs and the public overview separately. Keep issue #153
-open until the approved production write, verified retry and published overview have evidence.
-A preview or a pre-existing identical exact tag alone cannot demonstrate the initial copy.
+`latest` read-back. For the first copy of a tag, cite the writer job that actually published it.
+Record the primary jobs and the public overview separately. The initial backfill published all
+16 stable versions from `0.1.0` through `1.0.5`. The retry verified
+`1.0.5` and `latest` without writing to the registry. [Backfill evidence in closed issue #153](https://github.com/enthouan/simplelogin-mcp/issues/153#issuecomment-7149641781)
 
 ### Original releases through 1.0.2
 

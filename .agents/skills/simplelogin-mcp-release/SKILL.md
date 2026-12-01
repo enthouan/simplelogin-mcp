@@ -224,8 +224,9 @@ secondary job fails or waits for approval, continue after the primary jobs and r
 Retry the Docker Hub `publish` job by `databaseId` or dispatch `dockerhub.yml` on protected `main` with the
 selected tag, commit and verified digest as described in [Docker Hub recovery](../../../docs/dockerhub.md#retry-an-interrupted-copy).
 Check the matching index, both platform digests, original attestations, native offline discovery
-and stable `latest` decision. Record an actual authorized copy, its verified retry and the published
-overview before closing #153. Keep owner provisioning and publication evidence distinct.
+and stable `latest` decision. Record each authorized copy and its verification in the release record.
+Closed issue #153 documents the original backfill, verified retry and public overview.
+[Backfill evidence](https://github.com/enthouan/simplelogin-mcp/issues/153#issuecomment-7149641781)
 The manual `include_history` option is scoped to the 13 pinned originals through v1.0.2 and
 requires the v1.0.5 recovery inputs. Verify the historical evidence and exact-tag decisions
 against the [original-image table](../../../docs/dockerhub.md#original-releases-through-102).

@@ -103,9 +103,28 @@ export function compareVersions(a: string, b: string): number {
   return 0;
 }
 
+export function verifiedPreviewTagObject(
+  version: string,
+  env: NodeJS.ProcessEnv,
+  run: Git,
+): string {
+  const expected = env['PREVIEW_TAG_OBJECT'];
+  assert(expected && revisionPattern.test(expected), 'Missing or invalid previewed tag object');
+  assert.equal(
+    run(['rev-parse', `refs/tags/v${version}`]),
+    expected,
+    'Checkout tag object differs from preview',
+  );
+  return expected;
+}
+
 // Fetch one snapshot, including deletions, into a private ref namespace. A newer eligible tag
 // reserves latest even while its GHCR publication or GitHub Release creation is still pending.
-export function freshReleases(selected: Identity, run: Git): Map<string, string> {
+export function freshReleases(
+  selected: Identity,
+  tagObject: string,
+  run: Git,
+): Map<string, string> {
   run([
     'fetch',
     '--atomic',
@@ -150,7 +169,7 @@ export function freshReleases(selected: Identity, run: Git): Map<string, string>
   );
   assert.equal(
     run(['rev-parse', `refs/dockerhub/tags/v${selected.version}`]),
-    run(['rev-parse', `refs/tags/v${selected.version}`]),
+    tagObject,
     'Selected annotated tag object changed',
   );
   return releases;
@@ -359,6 +378,10 @@ async function main() {
     'Invalid Docker Hub operation',
   );
   const selected = selectedRelease(process.env, git);
+  const tagObject =
+    mode === 'preview'
+      ? git(['rev-parse', `refs/tags/v${selected.version}`])
+      : verifiedPreviewTagObject(selected.version, process.env, git);
   const hub = new PublicRegistry('docker.io');
   const ghcr = new PublicRegistry('ghcr.io');
   const reportGraph = async (registry: PublicRegistry) => {
@@ -369,7 +392,7 @@ async function main() {
     return platforms;
   };
   const deps: Dependencies = {
-    releases: () => freshReleases(selected, git),
+    releases: () => freshReleases(selected, tagObject, git),
     tag: (tag) => hub.tag(tag),
     verify: () => reportGraph(hub),
   };
@@ -397,6 +420,10 @@ async function main() {
         `${destination}:${tag} — ${plan.action}: ${plan.detail}. Current digest: ${plan.previous?.digest ?? 'absent'}.`,
       );
     }
+    const output = process.env['GITHUB_OUTPUT'];
+    assert(output, 'Missing preview step output file');
+    appendFileSync(output, `tag-object=${tagObject}\n`);
+    summary(`Previewed annotated tag object: ${tagObject}.`);
   } else {
     await publishTag(
       mode === 'exact' ? selected.version : 'latest',

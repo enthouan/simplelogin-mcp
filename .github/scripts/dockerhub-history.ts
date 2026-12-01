@@ -3,7 +3,15 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { copyImage, git, planTag, publishTag, selectedRelease, summary } from './dockerhub.ts';
+import {
+  copyImage,
+  git,
+  planTag,
+  publishTag,
+  selectedRelease,
+  summary,
+  verifiedPreviewTagObject,
+} from './dockerhub.ts';
 import {
   digestPattern,
   object,
@@ -44,9 +52,13 @@ export function checkHistoryDispatch(env: NodeJS.ProcessEnv, run: typeof git) {
     anchor,
     'History is pinned to the approved v1.0.5 recovery',
   );
+  return { ...anchor, tagObject: verifiedPreviewTagObject(anchor.version, env, run) };
 }
 
-export function checkHistoryTags(images: HistoricalImage[], run: typeof git) {
+export function checkHistoryTags(
+  images: Pick<HistoricalImage, 'version' | 'revision' | 'tagObject'>[],
+  run: typeof git,
+) {
   const remote = new Map(
     run(['ls-remote', '--tags', 'origin', 'refs/tags/v*'])
       .split('\n')
@@ -66,8 +78,8 @@ export function checkHistoryTags(images: HistoricalImage[], run: typeof git) {
 
 async function history(mode: string) {
   assert(mode === 'preview' || mode === 'publish', 'Invalid historical operation');
-  checkHistoryDispatch(process.env, git);
-  checkHistoryTags(historicalImages, git);
+  const previewedAnchor = checkHistoryDispatch(process.env, git);
+  checkHistoryTags([previewedAnchor, ...historicalImages], git);
   await requirePublicHub();
   const source = new PublicRegistry('ghcr.io');
   const hub = new PublicRegistry('docker.io');
@@ -86,7 +98,7 @@ async function history(mode: string) {
       return platforms;
     };
     const deps = {
-      releases: () => checkHistoryTags([image], git),
+      releases: () => checkHistoryTags([previewedAnchor, image], git),
       tag: async (tag: string) => {
         assert.equal(tag, version, 'Historical writes are exact-version only');
         const existing = await hub.historicalTagDigest(tag);

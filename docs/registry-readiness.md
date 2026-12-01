@@ -126,8 +126,8 @@ The Docker Hub workflow copies stable release images byte-for-byte from GHCR to
 `docker.io/enthouan/simplelogin-mcp`. Compare the index digest and the anonymous graph
 verification for both platforms in the Docker Hub `publish` job summary. The official MCP Registry and
 installation defaults use GHCR. Docker Hub distribution is independent of Docker MCP Catalog
-acceptance and Docker-managed building or signing. Record evidence of Docker Hub publication and
-the public overview on issue #153. [Docker Hub publishing policy and recovery](dockerhub.md)
+acceptance and Docker-managed building or signing. Closed issue #153 records the initial
+publication, verified retry and public overview. [Backfill evidence](https://github.com/enthouan/simplelogin-mcp/issues/153#issuecomment-7149641781) · [Docker Hub publishing policy and recovery](dockerhub.md)
 
 ## Docker MCP Registry
 
