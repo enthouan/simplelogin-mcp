@@ -212,7 +212,7 @@ jobs:
         if: always()
         run: node .github/scripts/mcp-registry.ts logout
 
-  dockerhub:
+  docker-hub:
     needs: docker
     if: >-
       github.repository == 'enthouan/simplelogin-mcp' &&

@@ -76,8 +76,9 @@ native platform. Metadata and attestation evidence covers both architectures.
 
 All mirror writes use one queued job concurrency group. GHCR has its own writer group and the
 Registry is a sibling of the mirror. Read the `release-policy`, `docker` and `registry` job
-conclusions when verifying primary publication. A pending approval or failure under `dockerhub`
-has its own status. A successful primary publication can proceed to its GitHub Release while
+conclusions when verifying primary publication. The `docker-hub` job calls `preview` and
+`publish`. A pending approval or failure in `publish` has its own status.
+A successful primary publication can proceed to its GitHub Release while
 the maintainer recovers the secondary destination.
 
 ## Retry an interrupted copy
@@ -87,7 +88,7 @@ updated `main`. Rerunning the old job uses its original workflow and can recreat
 environment without its protections or credentials.
 
 Inspect the job summaries and the public exact tag and alias. When the workflow implementation is
-still appropriate, use the **mirror job's databaseId** from the failed attempt. After approval,
+still appropriate, use the `publish` job's `databaseId` from the failed attempt. After approval,
 rerun just that job. For a failed preview or an implementation fix, use the recovery dispatch below.
 
 ```bash

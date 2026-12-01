@@ -365,7 +365,7 @@ prove that production write path. Record the tag run, version URL and image dige
 ## Docker Hub mirror status
 
 Report the tag run's `release-policy`, `docker` and `registry` conclusions separately from the
-Docker Hub preview and mirror. A secondary publication failure turns the overall run red. When
+Docker Hub `preview` and `publish` jobs. A secondary publication failure turns the overall run red. When
 the primary jobs and read-backs have succeeded, continue the approved GitHub Release and recover
 the mirror independently. The GHCR writer releases its lock before the mirror waits for approval.
 Use the [mirror-only retry, approved backfill and overview procedure](dockerhub.md).

@@ -85,7 +85,7 @@ jobs:
           node .github/scripts/dockerhub-history.ts preview
           pnpm exec tsx .github/scripts/smoke-release-image.ts --history ghcr.io | tee -a "$GITHUB_STEP_SUMMARY"
 
-  dockerhub:
+  publish:
     needs: preview
     if: github.event_name == 'push' || inputs.publish
     environment: dockerhub

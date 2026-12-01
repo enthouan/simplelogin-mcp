@@ -577,8 +577,8 @@ describe('mirror workflow wiring', () => {
   const release = workflow('release');
   const mirror = workflow('dockerhub');
   const preview = mirror.jobs['preview']!;
-  const writer = mirror.jobs['dockerhub']!;
-  const caller = release.jobs['dockerhub']!;
+  const writer = mirror.jobs['publish']!;
+  const caller = release.jobs['docker-hub']!;
   it('fans out from verified GHCR without granting publishing permissions to the secondary workflow', () => {
     expect(caller.uses).toBe('./.github/workflows/dockerhub.yml');
     expect(caller.needs).toBe('docker');
