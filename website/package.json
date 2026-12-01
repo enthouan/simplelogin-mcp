@@ -16,7 +16,7 @@
     "@emnapi/runtime": "1.11.3",
     "@fortawesome/free-brands-svg-icons": "7.3.1",
     "@fortawesome/free-solid-svg-icons": "7.3.1",
-    "astro": "^7.4.12",
-    "sharp": "^0.35.5"
+    "astro": "^7.4.13",
+    "sharp": "^0.35.6"
   }
 }
