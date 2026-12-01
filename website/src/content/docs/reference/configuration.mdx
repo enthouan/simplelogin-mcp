@@ -66,11 +66,12 @@ preflight requests, encrypt traffic, or replace `MCP_AUTH_TOKEN`.
 These variables control the bundled Compose deployment rather than the application listener inside
 the container.
 
-| Variable                       | Default     | Purpose                                                                                                 |
-| ------------------------------ | ----------- | ------------------------------------------------------------------------------------------------------- |
-| `SIMPLELOGIN_MCP_IMAGE_TAG`    | `latest`    | GHCR image tag used by `docker-compose.yml`. Pin a release tag for repeatable deployments.              |
-| `SIMPLELOGIN_MCP_HOST_BIND_IP` | `127.0.0.1` | Host interface on which Docker publishes the service. Keep loopback unless wider access is intentional. |
-| `SIMPLELOGIN_MCP_HOST_PORT`    | `3000`      | Host port mapped to the container's fixed port `3000`.                                                  |
+| Variable                       | Default                   | Purpose                                                                                                 |
+| ------------------------------ | ------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `SIMPLELOGIN_MCP_IMAGE_TAG`    | `latest`                  | GHCR image tag used by `docker-compose.yml`. Pin a release tag for repeatable deployments.              |
+| `SIMPLELOGIN_MCP_HOST_BIND_IP` | `127.0.0.1`               | Host interface on which Docker publishes the service. Keep loopback unless wider access is intentional. |
+| `SIMPLELOGIN_MCP_HOST_PORT`    | `3000`                    | Host port mapped to the container's fixed port `3000`.                                                  |
+| `SIMPLELOGIN_MCP_NETWORK`      | `simplelogin-mcp_network` | Name of the bridge network Compose creates for the service.                                             |
 
 The application binds `0.0.0.0:3000` **inside** the container so Docker can forward the port.
 Consequently, the startup guard requires `MCP_AUTH_TOKEN` even when Compose publishes the port only
