@@ -9,6 +9,7 @@
 # - SIMPLELOGIN_MCP_HOST_BIND_IP:-127.0.0.1
 # - SIMPLELOGIN_MCP_HOST_PORT:-3000
 # - SIMPLELOGIN_MCP_IMAGE_TAG:-latest
+# - SIMPLELOGIN_MCP_NETWORK:-simplelogin-mcp_network
 # - SL_API_URL (unset default: https://app.simplelogin.io)
 # - NODE_EXTRA_CA_CERTS:-
 # - NODE_USE_ENV_PROXY:-
@@ -21,12 +22,27 @@
 # - ALLOW_UNAUTHENTICATED_EXPOSURE:-false
 # - SL_REQUEST_TIMEOUT_MS:-15000
 
+#########################
+# Global Configurations #
+#########################
+
+## Network
+networks:
+  simplelogin-mcp_network:
+    name: ${SIMPLELOGIN_MCP_NETWORK:-simplelogin-mcp_network}
+    driver: bridge
+
 services:
   simplelogin-mcp:
+    container_name: simplelogin-mcp
     # Operator/self-hosted path: pull the published multi-arch image from GHCR.
     image: ghcr.io/enthouan/simplelogin-mcp:${SIMPLELOGIN_MCP_IMAGE_TAG:-latest}
-    container_name: simplelogin-mcp
-    restart: unless-stopped
+    ports:
+      # Published on the host's loopback only: the server is reachable from this
+      # machine but NOT from your LAN. To expose it on the LAN, keep
+      # MCP_AUTH_TOKEN set and set SIMPLELOGIN_MCP_HOST_BIND_IP to 0.0.0.0 or a
+      # specific LAN IP. See SECURITY.md before doing so.
+      - '${SIMPLELOGIN_MCP_HOST_BIND_IP:-127.0.0.1}:${SIMPLELOGIN_MCP_HOST_PORT:-3000}:3000'
     environment:
       - SL_API_KEY=${SL_API_KEY:?Set SL_API_KEY in .env}
       # Default only when unset so an explicitly empty self-hosted URL still
@@ -56,12 +72,9 @@ services:
       # Keep the container listener fixed for Compose. Use
       # SIMPLELOGIN_MCP_HOST_PORT to change the host-side published port.
       - PORT=3000
-    ports:
-      # Published on the host's loopback only: the server is reachable from this
-      # machine but NOT from your LAN. To expose it on the LAN, keep
-      # MCP_AUTH_TOKEN set and set SIMPLELOGIN_MCP_HOST_BIND_IP to 0.0.0.0 or a
-      # specific LAN IP. See SECURITY.md before doing so.
-      - '${SIMPLELOGIN_MCP_HOST_BIND_IP:-127.0.0.1}:${SIMPLELOGIN_MCP_HOST_PORT:-3000}:3000'
+    networks:
+      - simplelogin-mcp_network
+    restart: unless-stopped
     healthcheck:
       test:
         [
