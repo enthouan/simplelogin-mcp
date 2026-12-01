@@ -11,7 +11,7 @@ import {
   revisionPattern,
   versionPattern,
 } from './mcp-registry.ts';
-import { type Identity, PublicRegistry, requirePublicHub } from './mirror-registry.ts';
+import { type Identity, PublicRegistry, requirePublicHub } from './dockerhub-registry.ts';
 
 export interface HistoricalImage extends Identity {
   sourceTag: string;

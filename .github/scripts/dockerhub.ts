@@ -1,4 +1,4 @@
-// All writes flow through the one serialized mirror job. Recovery executes code from main.
+// All writes flow through the serialized Docker Hub publish job. Recovery executes code from main.
 import assert, { AssertionError } from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { appendFileSync, mkdtempSync, rmSync } from 'node:fs';
@@ -20,7 +20,7 @@ import {
   PublicRegistry,
   requirePublicHub,
   retryRead,
-} from './mirror-registry.ts';
+} from './dockerhub-registry.ts';
 
 const source = `ghcr.io/${repository}`;
 const destination = `docker.io/${repository}`;
@@ -113,13 +113,13 @@ export function freshReleases(selected: Identity, run: Git): Map<string, string>
     '--no-tags',
     'origin',
     '+refs/heads/main:refs/remotes/origin/main',
-    '+refs/tags/v*:refs/mirror/tags/v*',
+    '+refs/tags/v*:refs/dockerhub/tags/v*',
   ]);
   const refs = run([
     'for-each-ref',
     '--merged=refs/remotes/origin/main',
     '--format=%(refname:strip=3) %(objecttype) %(*objecttype) %(*objectname)',
-    'refs/mirror/tags/',
+    'refs/dockerhub/tags/',
   ]);
   const releases = new Map<string, string>();
   for (const line of refs.split('\n')) {
@@ -149,7 +149,7 @@ export function freshReleases(selected: Identity, run: Git): Map<string, string>
     'Selected remote release tag is missing or changed',
   );
   assert.equal(
-    run(['rev-parse', `refs/mirror/tags/v${selected.version}`]),
+    run(['rev-parse', `refs/dockerhub/tags/v${selected.version}`]),
     run(['rev-parse', `refs/tags/v${selected.version}`]),
     'Selected annotated tag object changed',
   );
@@ -168,7 +168,7 @@ interface Plan {
 }
 
 export async function planTag(tag: string, selected: Identity, deps: Dependencies): Promise<Plan> {
-  assert(tag === selected.version || tag === 'latest', 'Unexpected mirror tag');
+  assert(tag === selected.version || tag === 'latest', 'Unexpected Docker Hub tag');
   const releases = deps.releases();
   assert(
     releases.get(selected.version) === selected.revision,
@@ -235,7 +235,7 @@ export async function publishTag(
   );
   if (plan.action === 'preserve' || plan.action === 'verified') return;
   // A partial graph check may have taken time. Recheck ownership and the observed alias
-  // immediately before writing, while this job holds the shared mirror-writer group.
+  // immediately before writing, while this job holds the Docker Hub concurrency lock.
   const fresh = deps.releases();
   assert(
     fresh.get(selected.version) === selected.revision,
@@ -256,7 +256,7 @@ export async function publishTag(
   assert.deepEqual(
     await deps.tag(tag),
     plan.previous,
-    'Destination changed before write. Inspect and retry the mirror.',
+    'Destination changed before write. Inspect the destination and retry the Docker Hub copy.',
   );
   const confirmedResponse = copy(tag);
   await retryRead(
@@ -267,7 +267,7 @@ export async function publishTag(
         (observed.digest !== selected.digest && observed.digest === plan.previous?.digest)
       )
         throw new MissingContent(
-          `Write unconfirmed for ${tag}. Inspect the destination and retry only the mirror.`,
+          `Write unconfirmed for ${tag}. Inspect the destination and retry the Docker Hub copy.`,
         );
       assert.deepEqual(observed, selected, `Conflicting read-back for ${tag}`);
       await deps.verify();
@@ -314,7 +314,7 @@ export function copyImage(
     user && token,
     'Provision DOCKERHUB_USERNAME and DOCKERHUB_TOKEN in the dockerhub environment',
   );
-  const dir = mkdtempSync(join(env['MIRROR_TEMP'] ?? tmpdir(), 'simplelogin-mirror-auth-'));
+  const dir = mkdtempSync(join(env['DOCKERHUB_TEMP'] ?? tmpdir(), 'simplelogin-dockerhub-auth-'));
   // regctl never inherits the runner's home, Docker config, publishing secret env, or helpers.
   const isolated = {
     PATH: env['PATH'],
@@ -354,7 +354,10 @@ export function summary(line: string) {
 
 async function main() {
   const mode = process.argv[2];
-  assert(mode === 'preview' || mode === 'exact' || mode === 'latest', 'Invalid mirror operation');
+  assert(
+    mode === 'preview' || mode === 'exact' || mode === 'latest',
+    'Invalid Docker Hub operation',
+  );
   const selected = selectedRelease(process.env, git);
   const hub = new PublicRegistry('docker.io');
   const ghcr = new PublicRegistry('ghcr.io');
@@ -408,7 +411,7 @@ async function main() {
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   main().catch((error: unknown) => {
     summary(
-      `Docker Hub mirror failed. ${error instanceof Error ? error.message : 'Unknown error'}. See docs/dockerhub.md for mirror-only recovery.`,
+      `Docker Hub publication workflow failed. ${error instanceof Error ? error.message : 'Unknown error'}. See docs/dockerhub.md for recovery.`,
     );
     process.exitCode = 1;
   });

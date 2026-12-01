@@ -4,7 +4,7 @@ import {
   MissingContent,
   PublicRegistry,
   requirePublicHub,
-} from '../.github/scripts/mirror-registry.js';
+} from '../.github/scripts/dockerhub-registry.js';
 
 const revision = 'a'.repeat(40);
 const version = '1.0.5';
@@ -153,7 +153,7 @@ function graph(opts: FixtureOptions = {}) {
   };
 }
 
-describe('anonymous OCI mirror verification', () => {
+describe('anonymous OCI image verification', () => {
   const original: FixtureOptions = {
     runtime: { 'org.opencontainers.image.version': 'v' + version },
     health: ['CMD-SHELL', 'wget -qO- http://localhost:3000/health || exit 1'],
@@ -307,7 +307,7 @@ describe('anonymous OCI mirror verification', () => {
     }
   });
 
-  it('honors Retry-After and defers long rate limits to a later mirror run', async () => {
+  it('honors Retry-After and defers long rate limits to a later publishing run', async () => {
     for (const seconds of [4, 300]) {
       const wait = vi.fn<(ms: number) => Promise<void>>().mockResolvedValue(undefined);
       const read = vi

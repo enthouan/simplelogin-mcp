@@ -1,4 +1,4 @@
-name: Docker Hub stable mirror
+name: dockerhub
 
 on:
   workflow_call:
@@ -119,7 +119,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(uname -m)" = x86_64
-          bin="$(mktemp -d "$RUNNER_TEMP/mirror-tool.XXXXXX")"
+          bin="$(mktemp -d "$RUNNER_TEMP/dockerhub-tool.XXXXXX")"
           echo "directory=$bin" >> "$GITHUB_OUTPUT"
           curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
             --connect-timeout 15 --max-time 120 \
@@ -130,7 +130,7 @@ jobs:
 
       - name: Copy or recover the exact tag and verify every destination descriptor
         env: &publisher
-          MIRROR_TEMP: ${{ steps.regctl.outputs.directory }}
+          DOCKERHUB_TEMP: ${{ steps.regctl.outputs.directory }}
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
           DOCKERHUB_CONFIRMED_REPOSITORY: ${{ vars.DOCKERHUB_CONFIRMED_REPOSITORY }}
@@ -159,12 +159,12 @@ jobs:
       - name: Remove the job's temporary publisher files on every outcome
         if: always() && steps.regctl.outputs.directory != ''
         env:
-          MIRROR_TEMP: ${{ steps.regctl.outputs.directory }}
-        run: rm -rf -- "$MIRROR_TEMP"
+          DOCKERHUB_TEMP: ${{ steps.regctl.outputs.directory }}
+        run: rm -rf -- "$DOCKERHUB_TEMP"
 
       - name: Record independent secondary publication status
         if: always()
         env:
-          MIRROR_STATUS: ${{ job.status }}
+          DOCKERHUB_STATUS: ${{ job.status }}
         run: |
-          echo "Docker Hub mirror: $MIRROR_STATUS. See the release run's docker and registry jobs for primary publication. Recover only this mirror using docs/dockerhub.md." >> "$GITHUB_STEP_SUMMARY"
+          echo "Docker Hub publication status is $DOCKERHUB_STATUS. See the release run's docker and registry jobs for primary publication. For Docker Hub recovery, see docs/dockerhub.md." >> "$GITHUB_STEP_SUMMARY"

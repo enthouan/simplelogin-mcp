@@ -20,10 +20,10 @@ tag, GitHub Release, GHCR, or roadmap housekeeping steps.
 - Stable release tags also publish the committed `server.json` to the official MCP Registry after
   Docker succeeds. This normal automated publication is covered by the same release approval.
   The Registry job uses GitHub Actions OIDC; do not start a device login or add a publishing secret.
-- Docker Hub is a separate, approval-gated stable mirror. Confirm namespace ownership and
+- Publishing a stable release to Docker Hub requires separate approval. Confirm namespace ownership and
   environment setup, review the actual digest, ref and alias plan, and obtain approval for the
   concrete copy before releasing publisher credentials. Overview publication and historical
-  backfills each require explicit approval. Follow [the mirror runbook](../../../docs/dockerhub.md).
+  backfills each require explicit approval. Follow [the Docker Hub publishing runbook](../../../docs/dockerhub.md).
 - Use branch names like `release-v0.3.0`; the branch name intentionally includes `v` to match
   the tag and PR title.
 - Use the PR title and squash commit subject `vX.Y.Z`, with no `release` suffix. GitHub can derive
@@ -222,7 +222,7 @@ gh run view <tag-release-run-id> --repo enthouan/simplelogin-mcp --json jobs \
 Report the tag run's primary jobs and the Docker Hub `preview` and `publish` jobs separately. When only the
 secondary job fails or waits for approval, continue after the primary jobs and read-backs pass.
 Retry the Docker Hub `publish` job by `databaseId` or dispatch `dockerhub.yml` on protected `main` with the
-selected tag, commit and verified digest as described in [mirror recovery](../../../docs/dockerhub.md#retry-an-interrupted-copy).
+selected tag, commit and verified digest as described in [Docker Hub recovery](../../../docs/dockerhub.md#retry-an-interrupted-copy).
 Check the matching index, both platform digests, original attestations, native offline discovery
 and stable `latest` decision. Record an actual authorized copy, its verified retry and the published
 overview before closing #153. Keep owner provisioning and publication evidence distinct.

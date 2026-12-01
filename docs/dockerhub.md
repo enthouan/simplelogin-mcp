@@ -1,4 +1,4 @@
-# Docker Hub stable release mirror
+# Publishing stable releases to Docker Hub
 
 GHCR is the primary distribution and the official MCP Registry points to its exact release tag.
 The secondary destination is `docker.io/enthouan/simplelogin-mcp`. Its `X.Y.Z` tags are immutable
@@ -31,7 +31,7 @@ Both registries serve the original `linux/amd64` and `linux/arm64` images.
 Apply the reviewed [overview](dockerhub-overview.md) to the Docker Hub repository description
 only after separate approval. Read the rendered public Overview back and record its URL.
 
-### Migrate from `docker-hub-mirror`
+### Migrate from the previous environment
 
 Provision `dockerhub` before merging the workflow change. GitHub has no documented in-place
 rename, and referencing a missing environment can create it without protection rules.
@@ -49,14 +49,14 @@ rename, and referencing a missing environment can create it without protection r
    protection rules, branch and tag policies, variable values and secret names. Have the owner
    confirm the credential source and scope before authorizing the workflow switch.
 
-Keep `docker-hub-mirror` protected until the workflow change is on `main` and any pending
+Keep the previous environment protected until the workflow change is on `main` and any pending
 deployments have finished. At retirement, check which runs and release tags still reference it.
 Historical deployment entries may retain the old name.
 
 ## What a release copies
 
-The release workflow gives the mirror its verified GHCR index digest and source revision after
-the GHCR image, attestations and offline discovery pass. The read-only preview identifies the
+After verifying the GHCR image, attestations and offline discovery, the release workflow passes the
+index digest and source revision to `dockerhub.yml`. The read-only preview identifies the
 working directory, workflow/ref, commit, digest, destination tags, current digests and planned
 actions. Review it before approving the environment deployment for that copy.
 
@@ -74,16 +74,16 @@ must pass with `--network=none`, `--pull=never` and synthetic credentials. The t
 from the selected commit's generated `TOOL_CATALOG.md`. Runtime evidence covers the runner's
 native platform. Metadata and attestation evidence covers both architectures.
 
-All mirror writes use one queued job concurrency group. GHCR has its own writer group and the
-Registry is a sibling of the mirror. Read the `release-policy`, `docker` and `registry` job
-conclusions when verifying primary publication. The `docker-hub` job calls `preview` and
+All Docker Hub writes use one queued job concurrency group. GHCR has its own writer group.
+The `registry` and `docker-hub` jobs both depend on `docker`. Read the `release-policy`, `docker`
+and `registry` job conclusions when verifying primary publication. The `docker-hub` job calls `preview` and
 `publish`. A pending approval or failure in `publish` has its own status.
 A successful primary publication can proceed to its GitHub Release while
 the maintainer recovers the secondary destination.
 
 ## Retry an interrupted copy
 
-After retiring `docker-hub-mirror`, recover a copy that used it with a fresh dispatch from
+After retiring the previous environment, recover a copy that used it with a fresh dispatch from
 updated `main`. Rerunning the old job uses its original workflow and can recreate the old
 environment without its protections or credentials.
 
@@ -94,7 +94,7 @@ rerun just that job. For a failed preview or an implementation fix, use the reco
 ```bash
 repo=enthouan/simplelogin-mcp
 gh run view "$RUN_ID" --repo "$repo" --json jobs --jq '.jobs[] | {name,databaseId,conclusion,url}'
-gh run rerun "$RUN_ID" --repo "$repo" --job "$MIRROR_JOB_ID"
+gh run rerun "$RUN_ID" --repo "$repo" --job "$PUBLISH_JOB_ID"
 ```
 
 - An absent exact tag permits one copy. An identical and complete exact tag is a verified no-op.
@@ -102,7 +102,7 @@ gh run rerun "$RUN_ID" --repo "$repo" --job "$MIRROR_JOB_ID"
   repairs it recursively from the same source digest and checks it again.
 - A lost copy response triggers bounded public read-back. Authentication failures, malformed
   responses, conflicting identities and corrupt bytes stop the writer. After a rate limit,
-  outage or unconfirmed read-back, inspect both tags before authorizing a mirror-only retry.
+  outage or unconfirmed read-back, inspect both tags before authorizing another Docker Hub copy.
   An exact-tag conflict requires maintainer investigation.
 - Immediately before alias writes, the job reads the remote annotated tags and Hub state again.
   An annotated canonical tag on protected main with matching release metadata reserves `latest`
