@@ -335,9 +335,14 @@ describe('Published image trust policy', () => {
       'docker',
       'docker-hub',
       'registry',
+      'release-notes',
       'release-policy',
     ]);
     expect((jobs['release-policy'] as YamlMapping)['permissions']).toEqual({ contents: 'read' });
+    expect((jobs['release-notes'] as YamlMapping)['permissions']).toEqual({
+      contents: 'read',
+      'pull-requests': 'read',
+    });
     expect((jobs['docker-hub'] as YamlMapping)['permissions']).toEqual({ contents: 'read' });
     expect((jobs['docker'] as YamlMapping)['permissions']).toEqual({
       contents: 'read',

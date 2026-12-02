@@ -10,7 +10,16 @@ permissions:
   contents: read
 
 jobs:
+  release-notes:
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/release-notes.yml
+    with:
+      release: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
+
   release-policy:
+    needs: release-notes
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

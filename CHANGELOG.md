@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+**Upgrade note.** If another container reaches SimpleLogin MCP over the old default Compose
+network, attach it to `simplelogin-mcp_network` (or your configured `SIMPLELOGIN_MCP_NETWORK`)
+when you recreate the service.
+
+### Added
+
+- Pull stable multi-platform images from `docker.io/enthouan/simplelogin-mcp`. Each version
+  preserves the digest of its GHCR image. ([#160](https://github.com/enthouan/simplelogin-mcp/pull/160))
+
+### Changed
+
+- Both Compose files use a named bridge network. Set `SIMPLELOGIN_MCP_NETWORK` to choose its name.
+  ([#168](https://github.com/enthouan/simplelogin-mcp/pull/168))
+- Update the HTTP transport dependencies to Hono 4.13.23 and its Node.js adapter 2.1.11.
+  ([#166](https://github.com/enthouan/simplelogin-mcp/pull/166))
+
 ## v1.0.5
 
 ### Changed

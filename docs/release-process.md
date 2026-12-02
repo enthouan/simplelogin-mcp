@@ -47,8 +47,10 @@ git switch -c release-vX.Y.Z
 Update release metadata:
 
 - [package.json](../package.json): set `"version"` to `X.Y.Z`.
-- [CHANGELOG.md](../CHANGELOG.md): promote `## Unreleased` to `## vX.Y.Z` and restore a fresh
-  `## Unreleased` section if needed.
+- [CHANGELOG.md](../CHANGELOG.md): move the pending entries into `## vX.Y.Z` immediately below
+  an empty `## Unreleased`. Use the [release skill](../.agents/skills/simplelogin-mcp-release/SKILL.md#version-prep)
+  to read the shared writing convention at the revision pinned in CI. Each change links to its
+  contributing PRs. The required PR check verifies that PRs linked in new releases have merged.
 - [README.md](../README.md): update versioned examples such as `/health` output and pinned GHCR
   image tags when they should point at the new release.
 - `server.json`: create or update the official MCP Registry manifest for the target version only;
@@ -374,13 +376,23 @@ original per-platform attestations and HTTP health checks. New releases use the 
 
 ## GitHub Release
 
-Create the GitHub Release after the tag policy and Docker jobs, GHCR image checks, and exact-version Registry
-verification pass. Use title `vX.Y.Z` and release notes from that version's changelog section:
+Create the GitHub Release after the release-notes, tag policy and Docker jobs, GHCR image checks, and
+exact-version Registry verification pass. Publish the tagged changelog section under the same title:
 
 ```bash
-version=X.Y.Z
-gh release create "v${version}" --repo enthouan/simplelogin-mcp --title "v${version}" \
-  --notes "$(git show origin/main:CHANGELOG.md | awk -v "tag=v${version}" '$0 == "## " tag {p=1; next} /^## v/ && p {p=0} p {print}')"
+(
+  set -eu
+  tag=vX.Y.Z
+  notes_file=$(mktemp)
+  trap 'rm -f "$notes_file"' EXIT
+  git show "${tag}:CHANGELOG.md" | awk -v tag="$tag" '
+    /^## / { selected = ($0 == "## " tag); next }
+    selected { print }
+  ' > "$notes_file"
+  grep -q '[^[:space:]]' "$notes_file"
+  gh release create "$tag" --repo enthouan/simplelogin-mcp --verify-tag \
+    --title "$tag" --notes-file "$notes_file"
+)
 ```
 
 Verify the release object:
