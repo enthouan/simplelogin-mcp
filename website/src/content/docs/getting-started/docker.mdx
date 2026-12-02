@@ -25,7 +25,10 @@ to `127.0.0.1` by default.
 
 <Steps>
 
-1. **Create `.env`.** Copy `.env.example`; Compose reads it for variable interpolation.
+1. **Create `.env`.** Copy `.env.example`. To restrict the catalog, uncomment one of the
+   [tool selection examples](../../reference/configuration/#tool-selection). Leave unused
+   settings commented out. Both Compose files accept these settings from `.env`, a file selected
+   with `--env-file`, or the shell environment. Exported values take precedence.
 
 2. **Set `SL_API_KEY`.** [Create a dedicated key](../simplelogin-api-key/), then store it in `.env`. This
    authenticates the server to SimpleLogin and grants full account control.
@@ -33,7 +36,8 @@ to `127.0.0.1` by default.
 3. **Generate `MCP_AUTH_TOKEN`.** Run `openssl rand -hex 32` and store the result in `.env`.
 
 4. **Start and verify.** Run `docker compose up -d`, inspect `docker compose ps`, then request
-   `http://localhost:3000/health`.
+   `http://localhost:3000/health`. Run `docker compose up -d` again after changing the environment
+   so Compose recreates the container.
 
 </Steps>
 
@@ -54,7 +58,7 @@ application `PORT`.
 ## Verify through MCP
 
 Health only proves that the process is running. Connect an MCP client to `http://127.0.0.1:3000/mcp`
-with the configured bearer token, then verify discovery and a read-only tool call.
+with the configured bearer token, then verify the exposed tools.
 
 <VerifySetup />
 

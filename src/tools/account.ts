@@ -7,13 +7,13 @@
  * and sudo-style endpoints are deliberately out of scope.
  */
 import { z } from 'zod';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { ToolRegistrar } from './index.js';
 import type { SimpleLoginClient } from '../client/simplelogin.js';
 import { ALIAS_GENERATORS, SENDER_FORMATS, RANDOM_ALIAS_SUFFIXES } from '../schemas/account.js';
 import { toolAnnotations } from './catalog.js';
 import { runTool } from './helpers.js';
 
-export function registerAccountTools(server: McpServer, client: SimpleLoginClient): void {
+export function registerAccountTools(server: ToolRegistrar, client: SimpleLoginClient): void {
   server.registerTool(
     'account_get_info',
     {

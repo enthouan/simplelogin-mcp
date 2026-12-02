@@ -49,9 +49,8 @@ Follow these steps in order. The detailed installation and client recipes appear
 3. **Configure the client.** Choose its recipe below. Point Local stdio clients at the absolute path
    to the built `dist/index.js`; point Streamable HTTP clients at the running `/mcp` endpoint.
 
-4. **Restart and verify.** Reload the MCP client, confirm that simplelogin-mcp connects and its tools
-   are discovered, then use the supplied read-only account-usage prompt to verify the complete
-   path.
+4. **Restart and verify.** Reload the MCP client, connect to simplelogin-mcp, and compare the
+   discovered tools with the selection you configured.
 
 </Steps>
 
@@ -63,15 +62,15 @@ Follow these steps in order. The detailed installation and client recipes appear
 
 ## Choose a deployment shape
 
-All three shapes expose the same catalog. Choose based on where the client and server should live,
-not on which tools you need.
+All three shapes expose the full catalog by default and support the same
+[tool selection settings](../reference/configuration/#tool-selection).
 
 <InstallMethods />
 
 ## Configure your client
 
-These recipes configure Codex, Claude Code, Claude Desktop, VS Code, or OpenCode. Each includes the
-same low-data, read-only verification prompt.
+These recipes configure Codex, Claude Code, Claude Desktop, VS Code, or OpenCode. Each includes a
+tool discovery check.
 
 <ClientSetup />
 
