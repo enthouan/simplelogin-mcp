@@ -4,6 +4,10 @@ Thanks for helping improve `simplelogin-mcp`. This project is pre-1.0, but the p
 surface is treated carefully: tool names, bounds, annotations, and safety behavior should not drift
 without explicit documentation and tests.
 
+For a user-visible change, add a short entry to `## Unreleased` in [the changelog](CHANGELOG.md)
+and link the contributing PR once it has a number. The [release guide](docs/release-process.md#prepare-the-release-pull-request)
+explains how entries become published release notes.
+
 ## Requirements
 
 - Git.

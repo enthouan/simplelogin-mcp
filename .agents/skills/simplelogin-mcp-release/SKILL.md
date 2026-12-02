@@ -61,10 +61,23 @@ git tag --sort=-v:refname | head -20
 
 ## Version Prep
 
+Read the shared `mcp-release-notes` skill at the same revision used by CI. From the repository root:
+
+```bash
+notes_pin=$(sed -nE 's|^[[:space:]]*uses: enthouan/skills-mcp/mcp-release-notes@([0-9a-f]{40}) .*|\1|p' .github/workflows/release-notes.yml)
+test -n "$notes_pin" &&
+  gh api -H 'Accept: application/vnd.github.raw+json' \
+    "repos/enthouan/skills-mcp/contents/mcp-release-notes/SKILL.md?ref=$notes_pin"
+```
+
+Apply that skill when writing entries and reviewing linked PRs. The required CI check validates
+the changelog against the PR base. The publishing workflow checks the exact version again on its tag.
+
 For `vX.Y.Z`, update only release metadata unless the requested release needs other changes:
 
 - `package.json`: set `"version": "X.Y.Z"`.
-- `CHANGELOG.md`: promote `## Unreleased` to `## vX.Y.Z`.
+- `CHANGELOG.md`: move the pending entries into `## vX.Y.Z` immediately below a fresh,
+  empty `## Unreleased`. Preserve previously published sections.
 - `README.md`: update the `/health` example to `X.Y.Z`.
 - `src/version.ts`: update any version example comment if it would otherwise look stale.
 - `server.json`: create or update the official MCP Registry manifest for `X.Y.Z`, keeping
@@ -324,14 +337,9 @@ evidence to the source commit. Record every resolved index and platform digest. 
 GitHub Release if any platform is missing max provenance or its native SPDX SBOM.
 
 Create the GitHub Release after the primary tag jobs, GHCR image checks and exact Registry read-back pass.
-Use the title `vX.Y.Z` exactly, without `release` or any other suffix. Use the
-changelog section as notes.
-
-```bash
-version=X.Y.Z
-gh release create "v${version}" --repo enthouan/simplelogin-mcp --title "v${version}" \
-  --notes "$(git show origin/main:CHANGELOG.md | awk -v "tag=v${version}" '$0 == "## " tag {p=1; next} /^## v/ && p {p=0} p {print}')"
-```
+Use the exact tag as the title and its validated changelog section as the body.
+Follow the [GitHub Release procedure](../../../docs/release-process.md#github-release) to extract
+the notes from the tagged commit, then run `gh release create` with that notes file.
 
 ## Final Verification
 
