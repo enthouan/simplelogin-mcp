@@ -26,11 +26,6 @@ export interface ClientSetup {
   docsUrl: string;
 }
 
-export const VERIFY_PROMPT = 'Can you show me my SimpleLogin account usage?';
-
-export const VERIFY_EXPECTED =
-  'The expected tool is account_get_stats. Confirm that it is marked read-only before approving it. It takes no arguments and returns aggregate account counts without changing SimpleLogin. Those counts still pass through the client and its configured model.';
-
 export const CLIENT_SETUPS = [
   {
     key: 'codex',

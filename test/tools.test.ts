@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import prettier from 'prettier';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { SimpleLoginClient } from '../src/client/simplelogin.js';
@@ -96,9 +96,10 @@ function stableJson(value: unknown): string {
 async function withMcpClient<T>(
   simpleLoginClient: Record<string, unknown>,
   run: (client: Client) => Promise<T>,
+  selectedTools?: ReadonlySet<string>,
 ): Promise<T> {
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  const server = buildServer(simpleLoginClient as unknown as SimpleLoginClient);
+  const server = buildServer(simpleLoginClient as unknown as SimpleLoginClient, selectedTools);
   const client = new Client({ name: 'public-contract-test', version: '1.0.0' });
 
   await server.connect(serverTransport);
@@ -111,6 +112,27 @@ async function withMcpClient<T>(
 }
 
 describe('registered tool surface', () => {
+  it('keeps simultaneous server instances independent', async () => {
+    await withMcpClient(
+      {},
+      async (aliases) => {
+        await withMcpClient(
+          {},
+          async (mailboxes) => {
+            expect((await aliases.listTools()).tools.map((tool) => tool.name)).toEqual([
+              'alias_get',
+            ]);
+            expect((await mailboxes.listTools()).tools.map((tool) => tool.name)).toEqual([
+              'mailbox_list',
+            ]);
+          },
+          new Set(['mailbox_list']),
+        );
+      },
+      new Set(['alias_get']),
+    );
+  });
+
   it('registers every expected stable tool name in order and no unexpected names', () => {
     const tools = captureRegisteredTools();
 
@@ -453,11 +475,19 @@ describe('public docs coverage', () => {
     expect(readme).not.toMatch(/\| `alias_[^`]+`\s+\|/);
   });
 
-  it('keeps the generated tool catalog deterministic and in sync', async () => {
-    const rendered = await renderToolCatalogMarkdown();
-    expect(await renderToolCatalogMarkdown()).toBe(rendered);
-
-    const formatted = await prettier.format(rendered, { parser: 'markdown' });
-    expect(readRepoFile('TOOL_CATALOG.md')).toBe(formatted);
+  it('generates the complete reference even with ambient tool settings', async () => {
+    try {
+      vi.stubEnv('SIMPLELOGIN_ENABLED_TOOLS', 'alias_get');
+      const rendered = await renderToolCatalogMarkdown();
+      vi.stubEnv('SIMPLELOGIN_DISABLED_TOOLS', 'invalid_tool');
+      expect(await renderToolCatalogMarkdown()).toBe(rendered);
+      const dockerTools = JSON.parse(await renderDockerMcpToolsJson()) as { name: string }[];
+      expect(dockerTools.map((tool) => tool.name)).toEqual(TOOL_NAMES);
+      expect([...(await loadRegisteredToolMetadata()).keys()]).toEqual(TOOL_NAMES);
+      const formatted = await prettier.format(rendered, { parser: 'markdown' });
+      expect(readRepoFile('TOOL_CATALOG.md')).toBe(formatted);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

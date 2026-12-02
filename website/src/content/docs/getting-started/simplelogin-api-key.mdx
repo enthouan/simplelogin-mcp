@@ -86,8 +86,9 @@ project does not create, recover, rotate, or revoke the key for you.
 
 7. **Restart and verify without changing account data.**
 
-   Restart simplelogin-mcp, reconnect the MCP client, and ask: “Can you show me my SimpleLogin
-   account usage?” Review the proposed read-only `account_get_stats` call before approving it.
+   Restart simplelogin-mcp and reconnect the client. Tool discovery works without contacting
+   SimpleLogin. To check the key itself, choose an enabled read-only tool, such as
+   `account_get_stats` if available. Review the data it returns before approving the call.
 
 </Steps>
 
@@ -122,7 +123,7 @@ If a key is exposed, no longer needed, or tied to the wrong installation:
 
 3. **Restart simplelogin-mcp** so the process receives the replacement value.
 
-4. **Verify the replacement** with the read-only account-usage prompt before approving any write.
+4. **Verify the replacement** with an enabled read-only tool if available before approving a write.
 
 5. **Delete the old key** from the API Keys page after the replacement works. Select **Delete** for
    that one integration and confirm **Yes, delete it**. Avoid **Delete All** unless you intend to
@@ -161,7 +162,7 @@ dashboard and, for self-hosted users, the behavior of that instance remain autho
 - Remove accidental whitespace or quotation marks from the stored value.
 - Confirm the key came from the same instance configured in `SL_API_URL`.
 - Restart the server after changing its environment.
-- Retry the read-only account-usage prompt before attempting a write.
+- Retry an enabled read-only tool if available before attempting a write.
 
 ### The self-hosted page or API behaves differently
 

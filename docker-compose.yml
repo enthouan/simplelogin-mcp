@@ -11,6 +11,7 @@
 # - SIMPLELOGIN_MCP_IMAGE_TAG:-latest
 # - SIMPLELOGIN_MCP_NETWORK:-simplelogin-mcp_network
 # - SL_API_URL (unset default: https://app.simplelogin.io)
+# - SIMPLELOGIN_ENABLED_TOOLS / SIMPLELOGIN_DISABLED_TOOLS (optional)
 # - NODE_EXTRA_CA_CERTS:-
 # - NODE_USE_ENV_PROXY:-
 # - NODE_OPTIONS:-
@@ -48,6 +49,9 @@ services:
       # Default only when unset so an explicitly empty self-hosted URL still
       # reaches application validation instead of silently using the public API.
       - SL_API_URL=${SL_API_URL-https://app.simplelogin.io}
+      # Bare keys preserve the difference between unset and explicitly blank.
+      - SIMPLELOGIN_ENABLED_TOOLS
+      - SIMPLELOGIN_DISABLED_TOOLS
       - NODE_EXTRA_CA_CERTS=${NODE_EXTRA_CA_CERTS:-}
       - NODE_USE_ENV_PROXY=${NODE_USE_ENV_PROXY:-}
       - NODE_OPTIONS=${NODE_OPTIONS:-}

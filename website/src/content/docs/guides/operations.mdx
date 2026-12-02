@@ -61,9 +61,9 @@ curl http://127.0.0.1:3000/health
 
 Use the configured `SIMPLELOGIN_MCP_HOST_PORT` instead of `3000` when it differs. `/health` proves
 that the HTTP process is serving requests and reports its version. It does not validate
-`SL_API_KEY`, initialize MCP, or list tools. After connecting through an MCP client, ask “Can you
-show me my SimpleLogin account usage?” and confirm the proposed `account_get_stats` call is marked
-read-only before approving it.
+`SL_API_KEY`, initialize MCP, or list tools. Connect an MCP client, run `tools/list`, and compare
+the names with the instance's [tool selection](../../reference/configuration/#tool-selection).
+To check upstream access, use an enabled read-only tool, such as `account_get_stats` if available.
 
 See [Troubleshooting](../troubleshooting/) when one of those boundaries fails.
 
@@ -81,7 +81,7 @@ See [Troubleshooting](../troubleshooting/) when one of those boundaries fails.
 3. Inspect `docker compose ps simplelogin-mcp`, then request `GET /health` on the published host
    port.
 4. Restart or reconnect each MCP client and confirm that the expected tool catalog is discovered.
-5. Run the read-only account-usage check before approving a write.
+5. If the instance exposes a read-only tool, use it to check upstream access before approving a write.
 
 Recreating the container sends the running process a termination signal and starts the selected
 image with the current environment. A tool call interrupted by the restart can have an uncertain
@@ -101,8 +101,7 @@ succeeded.
    docker compose up -d --force-recreate simplelogin-mcp
    ```
 
-3. Repeat the health check, client reconnection, tool discovery, and read-only account-usage check
-   from the upgrade procedure.
+3. Repeat the checks from the upgrade procedure.
 
 Do not roll back by changing to `latest`: it follows the current `main` image and is not a record
 of the previous deployment. Reverse account changes explicitly in SimpleLogin when that is
@@ -128,8 +127,8 @@ For a planned rotation:
    docker compose up -d --force-recreate simplelogin-mcp
    ```
 
-4. Restart or reconnect the client, confirm tool discovery, and run the read-only account-usage
-   check.
+4. Restart or reconnect the client and confirm tool discovery. To verify the new key, run an
+   enabled read-only tool if available.
 5. Delete the old key in SimpleLogin after the replacement works.
 
 If the old key may be exposed, revoke it immediately and accept the service interruption instead
@@ -221,11 +220,11 @@ Do not switch a checkout with uncommitted work merely to upgrade a running servi
 checkout also preserves the previous absolute `dist/index.js` path for rollback.
 
 For stdio, point the MCP client at the new checkout's absolute `dist/index.js`, fully restart the
-client, confirm tool discovery, and run the read-only account-usage check. Roll back by restoring
-the previous clean-checkout path and restarting the client.
+client, and confirm tool discovery. If a read-only tool is enabled, use it to check upstream
+access. Roll back by restoring the previous clean-checkout path and restarting the client.
 
 For Direct Node.js — Streamable HTTP, restart the process through its service manager, request
-`GET /health`, reconnect clients, and repeat the read-only check. For a local-image Compose
+`GET /health`, reconnect clients, and verify the returned tool list. For a local-image Compose
 deployment, rebuild and recreate the named service:
 
 ```bash

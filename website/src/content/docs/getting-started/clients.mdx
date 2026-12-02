@@ -75,6 +75,13 @@ export SIMPLELOGIN_MCP_BEARER_TOKEN`}
 
 </Steps>
 
+To [choose the tools clients can use](../../reference/configuration/#tool-selection), set
+`SIMPLELOGIN_ENABLED_TOOLS` or `SIMPLELOGIN_DISABLED_TOOLS` in the server process environment.
+For stdio, use the launch environment in the recipe below. For instance, add
+`SIMPLELOGIN_ENABLED_TOOLS = "alias_list,alias_get,alias_activity_list"` under
+`[mcp_servers.simplelogin.env]` in Codex. For HTTP, configure and restart the server once for
+all its clients.
+
 ## Codex
 
 <ClientRecipe clientKey="codex" />
@@ -96,9 +103,6 @@ export SIMPLELOGIN_MCP_BEARER_TOKEN`}
 <ClientRecipe clientKey="opencode" />
 
 ## Verify the connection safely
-
-After the selected client reports that `simplelogin` is connected and has discovered its tools,
-use the same low-data, read-only check for either transport.
 
 <VerifySetup hideHeading />
 

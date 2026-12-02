@@ -6,12 +6,12 @@
  * reverse alias keeps the user's real mailbox hidden from the recipient.
  */
 import { z } from 'zod';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { ToolRegistrar } from './index.js';
 import type { SimpleLoginClient } from '../client/simplelogin.js';
 import { toolAnnotations } from './catalog.js';
 import { runTool } from './helpers.js';
 
-export function registerContactTools(server: McpServer, client: SimpleLoginClient): void {
+export function registerContactTools(server: ToolRegistrar, client: SimpleLoginClient): void {
   server.registerTool(
     'contact_list',
     {

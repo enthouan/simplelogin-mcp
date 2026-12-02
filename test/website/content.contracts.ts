@@ -2,7 +2,7 @@ import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { TOOL_CATALOG } from '../../src/tools/catalog.js';
-import { CLIENT_SETUPS, VERIFY_PROMPT } from '../../website/src/data/clients.js';
+import { CLIENT_SETUPS } from '../../website/src/data/clients.js';
 import { CANONICAL_WEBSITE_URL } from '../../website/src/data/publication.js';
 import {
   REPOSITORY_API_URL,
@@ -445,6 +445,11 @@ export function registerContentContracts(): void {
     expect(dockerHtml).toContain('>latest</code> image tag');
     expect(dockerHtml).toContain('SIMPLELOGIN_MCP_IMAGE_TAG');
     expect(dockerHtml).toContain('href="../../guides/operations/"');
+    for (const page of [dockerHtml, httpHtml, stdioHtml, clientsHtml, installHtml]) {
+      expect(page).toContain('<code>tools/list</code>');
+      expect(page).toContain('<code>alias_activity_list</code>');
+      expect(page).toContain('Discovery makes no SimpleLogin API request.');
+    }
   });
 
   it('publishes an accurate operations runbook for every supported deployment shape', () => {
@@ -670,8 +675,6 @@ export function registerContentContracts(): void {
     expect(homeHtml).toContain('The site documents local stdio recipes for all five named clients');
     expect(homeHtml).not.toContain('Client tested —');
     expect(homeHtml).toContain('retained test results, unavailable');
-    expect(homeHtml).not.toContain(VERIFY_PROMPT);
-    expect(clientsHtml).toContain(VERIFY_PROMPT);
     expect(homeHtml).not.toContain('Do not call any other tool');
     expect(clientsHtml).toContain('Client configuration recipes');
     expect(clientsHtml).toContain('do not by themselves prove a live');

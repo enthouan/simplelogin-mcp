@@ -7,7 +7,7 @@
  * narrowly scoped to catch-all, prefix generation, display name, and mailboxes.
  */
 import { z } from 'zod';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { ToolRegistrar } from './index.js';
 import type { SimpleLoginClient } from '../client/simplelogin.js';
 import {
   CUSTOM_DOMAIN_TRASH_DEFAULT_LIMIT,
@@ -16,7 +16,7 @@ import {
 } from './catalog.js';
 import { runTool } from './helpers.js';
 
-export function registerCustomDomainTools(server: McpServer, client: SimpleLoginClient): void {
+export function registerCustomDomainTools(server: ToolRegistrar, client: SimpleLoginClient): void {
   server.registerTool(
     'custom_domain_list',
     {
