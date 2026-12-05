@@ -48,9 +48,8 @@ Update release metadata:
 
 - [package.json](../package.json): set `"version"` to `X.Y.Z`.
 - [CHANGELOG.md](../CHANGELOG.md): move the pending entries into `## vX.Y.Z` immediately below
-  an empty `## Unreleased`. Use the [release skill](../.agents/skills/simplelogin-mcp-release/SKILL.md#version-prep)
-  to read the shared writing convention at the revision pinned in CI. Each change links to its
-  contributing PRs. The required PR check verifies that PRs linked in new releases have merged.
+  an empty `## Unreleased`. Follow the [release skill](../.agents/skills/simplelogin-mcp-release/SKILL.md#version-prep)
+  and confirm the linked PRs have merged before tagging.
 - [README.md](../README.md): update versioned examples such as `/health` output and pinned GHCR
   image tags when they should point at the new release.
 - `server.json`: create or update the official MCP Registry manifest for the target version only;
@@ -376,7 +375,7 @@ original per-platform attestations and HTTP health checks. New releases use the 
 
 ## GitHub Release
 
-Create the GitHub Release after the release-notes, tag policy and Docker jobs, GHCR image checks, and
+Create the GitHub Release after the tag policy and Docker jobs, GHCR image checks, and
 exact-version Registry verification pass. Publish the tagged changelog section under the same title:
 
 ```bash

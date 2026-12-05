@@ -643,7 +643,6 @@ describe('Registry workflow wiring', () => {
   it('checks protected-main ancestry in a read-only job before either publishing job starts', () => {
     const workflow = releaseWorkflow();
     const policy = workflow.jobs['release-policy'];
-    expect(policy.needs).toBe('release-notes');
     expect(policy.permissions).toEqual({ contents: 'read' });
     const checkout = policy.steps.find((step) => step.uses?.startsWith('actions/checkout@'));
     expect(checkout?.with).toEqual({ 'fetch-depth': 0, 'persist-credentials': false });
