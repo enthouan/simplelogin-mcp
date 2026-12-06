@@ -11,12 +11,11 @@ import { RESPONSE_ALREADY_SENT } from '@hono/node-server/utils/response';
 import { Hono } from 'hono';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import { loadConfig, type AppConfig } from './config.js';
+import { ConfigurationError, loadConfig, type AppConfig } from './config.js';
 import { SimpleLoginClient } from './client/simplelogin.js';
-import { buildServer } from './server.js';
+import { buildServer, SERVER_INFO } from './server.js';
 import { logger } from './logger.js';
 import { isAllowedOrigin, isLoopbackHost } from './security.js';
-import { VERSION } from './version.js';
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -33,11 +32,22 @@ async function main(): Promise<void> {
   }
 }
 
+function logReady(config: AppConfig): void {
+  const tools = [...config.selectedTools].sort();
+  logger.event(tools.length ? 'info' : 'warn', 'server_ready', {
+    server: SERVER_INFO.name,
+    version: SERVER_INFO.version,
+    transport: config.transport,
+    tool_count: tools.length,
+    tools,
+  });
+}
+
 /** Local transport for Claude Desktop / Claude Code: one server over stdio. */
 async function startStdio(config: AppConfig, client: SimpleLoginClient): Promise<void> {
   const server = buildServer(client, config.selectedTools);
   await server.connect(new StdioServerTransport());
-  logger.info('server ready', { version: VERSION, transport: 'stdio' });
+  logReady(config);
 
   const shutdown = (signal: string): void => {
     logger.info('received shutdown signal', { signal, transport: 'stdio' });
@@ -51,7 +61,7 @@ async function startStdio(config: AppConfig, client: SimpleLoginClient): Promise
 function startHttp(config: AppConfig, client: SimpleLoginClient): void {
   const app = new Hono<{ Bindings: HttpBindings }>();
 
-  app.get('/health', (c) => c.json({ status: 'ok', version: VERSION }));
+  app.get('/health', (c) => c.json({ status: 'ok', version: SERVER_INFO.version }));
 
   app.get('/mcp', (c) => c.text('Method Not Allowed', 405, { Allow: 'POST' }));
 
@@ -85,32 +95,19 @@ function startHttp(config: AppConfig, client: SimpleLoginClient): void {
     return RESPONSE_ALREADY_SENT;
   });
 
-  const httpServer = serve(
-    { fetch: app.fetch, port: config.port, hostname: config.host },
-    (info) => {
-      logger.info('server listening', {
-        version: VERSION,
-        transport: 'http',
-        url: `http://${config.host}:${info.port}`,
-        mcpPath: '/mcp',
-        healthPath: '/health',
-        auth: config.mcpAuthToken ? 'enabled' : 'disabled',
-        allowedOrigins: config.allowedOrigins.length,
-      });
-      if (!config.mcpAuthToken) {
-        if (isLoopbackHost(config.host)) {
-          logger.info(
-            'MCP_AUTH_TOKEN not set; POST /mcp is unauthenticated but bound to loopback.',
-          );
-        } else {
-          logger.warn(
-            'MCP_AUTH_TOKEN not set on a non-loopback bind; POST /mcp is unauthenticated. ' +
-              'Confirm exposure is restricted at another layer (loopback publish, proxy, firewall).',
-          );
-        }
+  const httpServer = serve({ fetch: app.fetch, port: config.port, hostname: config.host }, () => {
+    logReady(config);
+    if (!config.mcpAuthToken) {
+      if (isLoopbackHost(config.host)) {
+        logger.info('MCP_AUTH_TOKEN not set; POST /mcp is unauthenticated but bound to loopback.');
+      } else {
+        logger.warn(
+          'MCP_AUTH_TOKEN not set on a non-loopback bind; POST /mcp is unauthenticated. ' +
+            'Confirm exposure is restricted at another layer (loopback publish, proxy, firewall).',
+        );
       }
-    },
-  );
+    }
+  });
 
   const shutdown = (signal: string): void => {
     logger.info('received shutdown signal', { signal, transport: 'http' });
@@ -130,6 +127,12 @@ function isAuthorized(header: string | undefined, expectedToken: string): boolea
 }
 
 main().catch((error: unknown) => {
+  if (error instanceof ConfigurationError) {
+    logger.event('error', 'configuration_error', { issues: error.issues });
+    // No transport has started. Let Node drain even a large diagnostic to stderr.
+    process.exitCode = 1;
+    return;
+  }
   logger.error(error instanceof Error ? error.message : String(error));
   process.exit(1);
 });

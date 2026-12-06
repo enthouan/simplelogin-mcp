@@ -16,13 +16,14 @@ import { registerAllTools } from './tools/index.js';
 import { VERSION } from './version.js';
 
 const allTools: ReadonlySet<string> = new Set(TOOL_NAMES);
+export const SERVER_INFO = { name: 'simplelogin-mcp', version: VERSION };
 
 /** Construct an McpServer bound to the given SimpleLogin client. */
 export function buildServer(
   client: SimpleLoginClient,
   selectedTools: ReadonlySet<string> = allTools,
 ): McpServer {
-  const server = new McpServer({ name: 'simplelogin-mcp', version: VERSION });
+  const server = new McpServer(SERVER_INFO);
   // SDK v1 installs its tools/call handler on first registration and catches lookup
   // failures inside it. Guard the validated request outside that catch so the SDK
   // sends a protocol error and still handles argument validation and tool execution.

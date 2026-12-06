@@ -37,13 +37,13 @@ or the SimpleLogin key is valid.
 
 ## Startup and configuration
 
-| Symptom                                        | Check                                                                                                                                                                                      |
-| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `SL_API_KEY is required`                       | Set a non-empty key. Compose reads `.env`; direct Node.js runs require the file to be sourced or the variable to be passed by the client process environment.                              |
-| `Invalid configuration` names another variable | Compare the setting with the [configuration reference](../../reference/configuration/). `PORT` and `SL_REQUEST_TIMEOUT_MS` must be valid positive integers within their documented ranges. |
-| Startup refuses a non-loopback `HOST`          | Set `MCP_AUTH_TOKEN`, return to `HOST=127.0.0.1`, or use `ALLOW_UNAUTHENTICATED_EXPOSURE=true` only when another layer already authenticates or isolates the endpoint.                     |
-| `EADDRINUSE` or port `3000` is unavailable     | For Direct Node.js — Streamable HTTP, choose a free `PORT`. For Compose, change `SIMPLELOGIN_MCP_HOST_PORT` and leave the internal `PORT=3000`.                                            |
-| A direct run ignores `.env`                    | This is expected: the application does not load it automatically. Source it for the process or configure the variables in the MCP client.                                                  |
+| Symptom                                     | Check                                                                                                                                                                                      |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `configuration_error` names `SL_API_KEY`    | Set a non-empty key. Compose reads `.env`; direct Node.js runs require the file to be sourced or the variable to be passed by the client process environment.                              |
+| `configuration_error` names another setting | Compare the setting with the [configuration reference](../../reference/configuration/). `PORT` and `SL_REQUEST_TIMEOUT_MS` must be valid positive integers within their documented ranges. |
+| Startup refuses a non-loopback `HOST`       | Set `MCP_AUTH_TOKEN`, return to `HOST=127.0.0.1`, or use `ALLOW_UNAUTHENTICATED_EXPOSURE=true` only when another layer already authenticates or isolates the endpoint.                     |
+| `EADDRINUSE` or port `3000` is unavailable  | For Direct Node.js — Streamable HTTP, choose a free `PORT`. For Compose, change `SIMPLELOGIN_MCP_HOST_PORT` and leave the internal `PORT=3000`.                                            |
+| A direct run ignores `.env`                 | This is expected: the application does not load it automatically. Source it for the process or configure the variables in the MCP client.                                                  |
 
 ## Local stdio connection problems
 

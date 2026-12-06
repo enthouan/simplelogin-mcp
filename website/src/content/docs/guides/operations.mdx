@@ -65,6 +65,33 @@ that the HTTP process is serving requests and reports its version. It does not v
 the names with the instance's [tool selection](../../reference/configuration/#tool-selection).
 To check upstream access, use an enabled read-only tool, such as `account_get_stats` if available.
 
+### Startup events
+
+At the default log level, look in the MCP client's server stderr log for stdio, the service
+manager's stderr log for direct HTTP, or the Compose logs above. To pipe container log lines
+to another program, use `docker compose logs --no-log-prefix simplelogin-mcp`.
+
+The server writes one JSON line when stdio is connected or the HTTP listener has bound.
+This example uses `X.Y.Z` for the running version of an HTTP instance exposing the two account reads.
+
+```text
+{"timestamp":"2026-12-06T09:00:00.000Z","level":"info","event":"server_ready","server":"simplelogin-mcp","version":"X.Y.Z","transport":"http","tool_count":2,"tools":["account_get_info","account_get_stats"]}
+```
+
+`timestamp` is UTC. `server` and `version` identify the running build, and `transport` is
+`stdio` or `http`. `tools` contains every advertised name in alphabetical order and
+`tool_count` is its length. An empty catalog logs at `warn` with `tool_count: 0` and
+`tools: []`. Clients initialize after transport readiness and discover these same names in canonical
+catalog order. Readiness itself makes no request to SimpleLogin.
+
+If configuration validation fails, the process writes one error record and exits before
+readiness. Each entry in `issues` identifies the `setting` and a safe `reason`. List errors
+also identify the one-based `position` of the entry to correct.
+
+```text
+{"timestamp":"2026-12-06T09:00:00.000Z","level":"error","event":"configuration_error","issues":[{"setting":"SIMPLELOGIN_DISABLED_TOOLS","reason":"unknown tool","position":2}]}
+```
+
 See [Troubleshooting](../troubleshooting/) when one of those boundaries fails.
 
 ## Upgrade the published image
