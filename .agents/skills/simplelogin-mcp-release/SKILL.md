@@ -52,7 +52,8 @@ gh run list --repo enthouan/simplelogin-mcp --branch main --limit 10 \
   --json databaseId,name,headSha,status,conclusion,createdAt,url
 ```
 
-Confirm the target milestone has no open issues and project items are Done. Check current releases:
+Use the shared skill's scoped milestone query. Resolve open delivery issues before tagging and
+track any designated publication issues through the final verification. Check current releases:
 
 ```bash
 gh release list --repo enthouan/simplelogin-mcp --limit 20
@@ -61,13 +62,15 @@ git tag --sort=-v:refname | head -20
 
 ## Version Prep
 
-Read the [shared release skill (v0.1.0)](https://github.com/enthouan/skills-mcp/blob/v0.1.0/release/SKILL.md) when preparing release notes or cutting a release.
+Use the [shared release skill (v0.1.0)](https://github.com/enthouan/skills-mcp/blob/v0.1.0/release/SKILL.md)
+and its [complete release example](https://github.com/enthouan/skills-mcp/blob/v0.1.0/release/references/release-notes-example.md).
 
 For `vX.Y.Z`, update only release metadata unless the requested release needs other changes:
 
 - `package.json`: set `"version": "X.Y.Z"`.
 - `CHANGELOG.md`: move the pending entries into `## vX.Y.Z` immediately below a fresh,
-  empty `## Unreleased`. Preserve previously published sections.
+  empty `## Unreleased`. Link relevant published guides by name and verify each contributing PR
+  has merged. Preserve previously published sections.
 - `README.md`: update the `/health` example to `X.Y.Z`.
 - `src/version.ts`: update any version example comment if it would otherwise look stale.
 - `server.json`: create or update the official MCP Registry manifest for `X.Y.Z`, keeping
@@ -75,8 +78,8 @@ For `vX.Y.Z`, update only release metadata unless the requested release needs ot
   `ghcr.io/enthouan/simplelogin-mcp:X.Y.Z`. Do not point a root manifest at an older image that
   lacks `io.modelcontextprotocol.server.name`.
 
-The runtime version comes from `package.json`, so always smoke-test the compiled server before
-tagging.
+The runtime version comes from `package.json`. Smoke-test the compiled server and
+[build the candidate source archive](../../../docs/release-process.md#build-the-candidate-source-archive) before tagging.
 
 ## Validation
 
@@ -327,13 +330,15 @@ evidence to the source commit. Record every resolved index and platform digest. 
 GitHub Release if any platform is missing max provenance or its native SPDX SBOM.
 
 Create the GitHub Release after the primary tag jobs, GHCR image checks and exact Registry read-back pass.
-Use the exact tag as the title and its reviewed changelog section as the body.
-Follow the [GitHub Release procedure](../../../docs/release-process.md#github-release) to extract
-the notes from the tagged commit, then run `gh release create` with that notes file.
+Use the exact tag as the title. Follow the [GitHub Release procedure](../../../docs/release-process.md#github-release)
+to assemble the tagged changelog, Installation and Verification sections before running `gh release create`.
+Use the verified GHCR digest and source revision from the tag run. Record Docker Hub as available
+only after public digest verification, or pending while its enabled publication awaits completion.
 
 ## Final Verification
 
-Verify release, image tags, milestone, and worktree state:
+Check the published body, zero uploaded assets, and both automatic source downloads using the
+[release runbook](../../../docs/release-process.md#github-release). Verify image tags, milestone and worktree state:
 
 ```bash
 gh release view vX.Y.Z --repo enthouan/simplelogin-mcp \
