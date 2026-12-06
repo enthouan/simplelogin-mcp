@@ -71,11 +71,11 @@ At the default log level, look in the MCP client's server stderr log for stdio, 
 manager's stderr log for direct HTTP, or the Compose logs above. To pipe container log lines
 to another program, use `docker compose logs --no-log-prefix simplelogin-mcp`.
 
-The server writes one JSON line when stdio is connected or the HTTP listener has bound. For
-an HTTP instance exposing only the two account reads, the complete event looks like this.
+The server writes one JSON line when stdio is connected or the HTTP listener has bound.
+This example uses `X.Y.Z` for the running version of an HTTP instance exposing the two account reads.
 
 ```text
-{"timestamp":"2026-12-06T09:00:00.000Z","level":"info","event":"server_ready","server":"simplelogin-mcp","version":"1.0.5","transport":"http","tool_count":2,"tools":["account_get_info","account_get_stats"]}
+{"timestamp":"2026-12-06T09:00:00.000Z","level":"info","event":"server_ready","server":"simplelogin-mcp","version":"X.Y.Z","transport":"http","tool_count":2,"tools":["account_get_info","account_get_stats"]}
 ```
 
 `timestamp` is UTC. `server` and `version` identify the running build, and `transport` is
