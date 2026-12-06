@@ -92,4 +92,24 @@ describe('logging redaction', () => {
       stderrWrite.mockRestore();
     }
   });
+
+  it('writes a structured event as one redacted stderr line', () => {
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      logger.event('error', 'configuration_error', {
+        issues: [{ setting: 'PORT', reason: 'example\nAuthentication: synthetic-secret' }],
+      });
+      expect(stderr.mock.calls).toHaveLength(1);
+      const line = String(stderr.mock.calls[0]?.[0]);
+      expect(line.split('\n')).toHaveLength(2);
+      expect(line.endsWith('\n')).toBe(true);
+      expect(JSON.parse(line)).toMatchObject({
+        level: 'error',
+        event: 'configuration_error',
+        issues: [{ setting: 'PORT', reason: 'example\nAuthentication: [REDACTED]' }],
+      });
+    } finally {
+      stderr.mockRestore();
+    }
+  });
 });

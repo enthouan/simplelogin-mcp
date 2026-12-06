@@ -100,7 +100,19 @@ networks: !reset {}
           assert.ifError(child.error);
           assert.equal(child.status, 1);
           assert.equal(child.stdout, '');
-          assert.match(child.stderr, new RegExp(`Invalid configuration:[\\s\\S]*${expected}`));
+          const records = child.stderr.split('\n').filter((line) => line.startsWith('{'));
+          assert.equal(records.length, 1);
+          const record = JSON.parse(records[0]!) as {
+            event: string;
+            level: string;
+            issues: { setting: string }[];
+          };
+          assert.equal(record.event, 'configuration_error');
+          assert.equal(record.level, 'error');
+          assert.deepEqual(
+            record.issues.map((issue) => issue.setting),
+            [expected],
+          );
           continue;
         }
         const transport = new StdioClientTransport({ command: 'docker', args, env });

@@ -1,11 +1,13 @@
 /** Exercise the real entry point with isolated child environments and a local SimpleLogin fixture. */
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { createInterface } from 'node:readline';
+import { text } from 'node:stream/consumers';
 import {
   CallToolResultSchema,
   InitializeResultSchema,
+  JSONRPCMessageSchema,
   JSONRPCResultResponseSchema,
   LATEST_PROTOCOL_VERSION,
   ListToolsResultSchema,
@@ -16,11 +18,15 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TOOL_NAMES } from '../src/tools/catalog.js';
+import { VERSION } from '../src/version.js';
 
 const host = '127.0.0.1';
 const apiKey = 'selection-test-api-key';
 const authToken = 'selection-test-bearer-token';
 const entrypoint = ['--import', 'tsx', 'src/index.ts'];
+const utcTimestamp: unknown = expect.stringMatching(
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/,
+);
 const inspection = ['alias_list', 'alias_get', 'alias_activity_list'];
 const enabled = { SIMPLELOGIN_ENABLED_TOOLS: inspection.join(',') };
 const disabled = { SIMPLELOGIN_DISABLED_TOOLS: 'alias_delete' };
@@ -56,9 +62,26 @@ async function unusedPort(): Promise<number> {
 
 type Exchange = (message: JSONRPCRequest | JSONRPCNotification) => Promise<unknown>;
 
+async function failedStartup(env: Environment): Promise<string> {
+  const child = spawn(process.execPath, entrypoint, {
+    env,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    timeout: 8000,
+    killSignal: 'SIGKILL',
+  });
+  const [exit, stdout, stderr] = await Promise.all([
+    once(child, 'close'),
+    text(child.stdout),
+    text(child.stderr),
+  ]);
+  expect(exit).toEqual([1, null]);
+  expect(stdout).toBe('');
+  return stderr;
+}
+
 async function withServer<T>(
   env: Environment,
-  run: (exchange: Exchange, url?: URL) => Promise<T>,
+  run: (exchange: Exchange, ready: unknown, url?: URL) => Promise<T>,
 ): Promise<T> {
   const port = env['TRANSPORT'] === 'http' ? await unusedPort() : undefined;
   const url = port ? new URL(`http://${host}:${port}/mcp`) : undefined;
@@ -68,6 +91,8 @@ async function withServer<T>(
   });
   const closed = once(child, 'close');
   const lines = createInterface({ input: child.stdout });
+  let stdout = '';
+  child.stdout.setEncoding('utf8').on('data', (chunk: string) => (stdout += chunk));
   let stderr = '';
   child.stderr.setEncoding('utf8').on('data', (chunk: string) => (stderr += chunk));
   const exchange: Exchange = async (message) => {
@@ -91,15 +116,41 @@ async function withServer<T>(
     child.stdin.write(`${JSON.stringify(message)}\n`);
     return reply && (JSON.parse((await reply)[0] as string) as unknown);
   };
+  let result: T;
+  let ready: unknown;
   try {
-    if (url)
-      await vi.waitFor(() => expect(stderr).toContain('server listening'), { timeout: 8000 });
-    return await run(exchange, url);
+    await vi.waitFor(() => expect(stderr).toContain('\n'), { timeout: 8000 });
+    ready = JSON.parse(stderr.split('\n')[0]!);
+    expect(ready).toMatchObject({
+      event: 'server_ready',
+      server: 'simplelogin-mcp',
+      version: VERSION,
+      transport: env['TRANSPORT'],
+      timestamp: utcTimestamp,
+    });
+    expect(stdout).toBe('');
+    result = await run(exchange, ready, url);
   } finally {
     child.kill('SIGTERM');
     await closed;
     lines.close();
   }
+  const readyEvents = stderr
+    .trimEnd()
+    .split('\n')
+    .filter((line) => line.startsWith('{'))
+    .map((line) => JSON.parse(line) as { event?: string })
+    .filter((record) => record.event === 'server_ready');
+  expect(readyEvents).toEqual([ready]);
+  expect(stderr).not.toMatch(/\[simplelogin-mcp\] info: server (?:ready|listening)/);
+  if (url) {
+    expect(stdout).toBe('');
+  } else {
+    expect(stdout.endsWith('\n')).toBe(true);
+    for (const line of stdout.slice(0, -1).split('\n'))
+      JSONRPCMessageSchema.parse(JSON.parse(line));
+  }
+  return result;
 }
 
 async function connect(exchange: Exchange) {
@@ -132,8 +183,11 @@ async function connect(exchange: Exchange) {
 
 type Client = Awaited<ReturnType<typeof connect>>;
 
-async function withClient<T>(env: Environment, run: (client: Client) => Promise<T>): Promise<T> {
-  return withServer(env, async (exchange) => run(await connect(exchange)));
+async function withClient<T>(
+  env: Environment,
+  run: (client: Client, ready: unknown) => Promise<T>,
+): Promise<T> {
+  return withServer(env, async (exchange, ready) => run(await connect(exchange), ready));
 }
 
 function environment(mode: Mode, upstream: string, selection: Environment = {}): Environment {
@@ -211,6 +265,7 @@ describe.each(['stdio', 'http'] as const)('%s tool selection', (mode) => {
     const tools = (await client.listTools()).tools;
     expect(tools.map((tool) => tool.name)).toEqual(names);
     expect(tools).toEqual(defaults.filter((tool) => names.includes(tool.name)));
+    return tools.map((tool) => tool.name);
   }
 
   const info = 'account_get_info';
@@ -229,8 +284,13 @@ describe.each(['stdio', 'http'] as const)('%s tool selection', (mode) => {
     'lists and dispatches the complete %s catalog',
     async (_label, selection, names) => {
       expect(defaults).toHaveLength(27);
-      await withClient(environment(mode, apiUrl, selection), async (client) => {
-        await expectSelection(client, names);
+      await withClient(environment(mode, apiUrl, selection), async (client, ready) => {
+        const listed = await expectSelection(client, names);
+        expect(ready).toMatchObject({
+          level: listed.length ? 'info' : 'warn',
+          tool_count: listed.length,
+          tools: listed.toSorted(),
+        });
         expect(requests).toEqual([]);
         for (const [name, route] of [
           [stats, 'GET /api/stats'],
@@ -337,29 +397,82 @@ describe.each(['stdio', 'http'] as const)('%s tool selection', (mode) => {
     });
   }, 15000);
 
-  it.each([
-    ['misspelled_tool', /SIMPLELOGIN_DISABLED_TOOLS.*misspelled_tool/s],
-    ['alias_get,,alias_list', /SIMPLELOGIN_DISABLED_TOOLS.*position 2/s],
-  ] as const)(
-    'exits before readiness with only stderr when excluding %s',
-    async (excluded, diagnostic) => {
-      const env = environment(mode, apiUrl, {
-        ...enabled,
-        SIMPLELOGIN_DISABLED_TOOLS: excluded,
+  const pastedSecret = 'unrelated-private-value';
+  const invalidCases: [
+    string,
+    Environment,
+    { setting: string; reason: unknown; position?: number }[],
+  ][] = [
+    [
+      'blank setting',
+      { SIMPLELOGIN_ENABLED_TOOLS: ' ' },
+      [{ setting: 'SIMPLELOGIN_ENABLED_TOOLS', reason: 'empty tool name', position: 1 }],
+    ],
+    [
+      'malformed list and pasted secret',
+      {
+        SIMPLELOGIN_ENABLED_TOOLS: 'alias_get,,alias_list',
+        SIMPLELOGIN_DISABLED_TOOLS: `alias_get,${pastedSecret}`,
+      },
+      [
+        { setting: 'SIMPLELOGIN_ENABLED_TOOLS', reason: 'empty tool name', position: 2 },
+        { setting: 'SIMPLELOGIN_DISABLED_TOOLS', reason: 'unknown tool', position: 2 },
+      ],
+    ],
+    [
+      'invalid schema settings',
+      { PORT: pastedSecret, SL_API_URL: pastedSecret },
+      [
+        { setting: 'PORT', reason: expect.stringContaining('integer') },
+        { setting: 'SL_API_URL', reason: expect.stringContaining('http(s) URL') },
+      ],
+    ],
+  ];
+  if (mode === 'http') {
+    it('emits neither startup event when the listener cannot bind', async () => {
+      const stderr = await failedStartup({
+        ...environment(mode, apiUrl),
+        HOST: host,
+        PORT: new URL(apiUrl).port,
       });
-      const result = spawnSync(process.execPath, entrypoint, {
-        env: { ...env, HOST: host, PORT: String(await unusedPort()) },
-        encoding: 'utf8',
-        timeout: 8000,
-        killSignal: 'SIGKILL',
+      expect(stderr).toContain('EADDRINUSE');
+      expect(stderr).not.toMatch(/server_ready|configuration_error/);
+      expect(requests).toEqual([]);
+    }, 15000);
+    invalidCases.push([
+      'unauthenticated exposure',
+      { HOST: pastedSecret, MCP_AUTH_TOKEN: '' },
+      [{ setting: 'MCP_AUTH_TOKEN', reason: expect.stringContaining('non-loopback HTTP') }],
+    ]);
+  }
+  if (mode === 'stdio') {
+    // Exceed a pipe buffer to catch forced exit truncating the final record.
+    const count = 2048;
+    invalidCases.push([
+      'a large list',
+      { SIMPLELOGIN_DISABLED_TOOLS: ','.repeat(count - 1) },
+      Array.from({ length: count }, (_, index) => ({
+        setting: 'SIMPLELOGIN_DISABLED_TOOLS',
+        reason: 'empty tool name',
+        position: index + 1,
+      })),
+    ]);
+  }
+  it.each(invalidCases)(
+    'emits one safe configuration error for %s',
+    async (_label, settings, issues) => {
+      const env = { ...environment(mode, apiUrl), ...settings };
+      const stderr = await failedStartup(env);
+      const lines = stderr.split('\n');
+      expect(lines).toHaveLength(2);
+      expect(lines[1]).toBe('');
+      expect(JSON.parse(lines[0]!)).toEqual({
+        event: 'configuration_error',
+        level: 'error',
+        timestamp: utcTimestamp,
+        issues,
       });
-      expect(result.error).toBeUndefined();
-      expect(result.status).toBe(1);
-      expect(result.stdout).toBe('');
-      expect(result.stderr).toMatch(diagnostic);
-      expect(result.stderr).not.toMatch(/server (?:ready|listening)/);
-      expect(result.stderr).not.toContain(apiKey);
-      expect(result.stderr).not.toContain(authToken);
+      for (const secret of [pastedSecret, apiKey, authToken]) expect(stderr).not.toContain(secret);
       expect(requests).toEqual([]);
     },
     15000,
@@ -367,23 +480,26 @@ describe.each(['stdio', 'http'] as const)('%s tool selection', (mode) => {
 });
 
 it('keeps bearer and Origin checks on the restricted HTTP endpoint', async () => {
-  await withServer(environment('http', 'http://127.0.0.1:9', enabled), async (_exchange, url) => {
-    if (!url) throw new Error('Expected an HTTP endpoint');
-    for (const [headers, status] of [
-      [{}, 401],
-      [{ Authorization: 'Bearer wrong' }, 401],
-      [{ Authorization: `Bearer ${authToken}`, Origin: 'https://untrusted.example' }, 403],
-    ] as const) {
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: {
-          ...headers,
-          'Content-Type': 'application/json',
-          Accept: 'application/json, text/event-stream',
-        },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
-      });
-      expect(response.status).toBe(status);
-    }
-  });
+  await withServer(
+    environment('http', 'http://127.0.0.1:9', enabled),
+    async (_exchange, _ready, url) => {
+      if (!url) throw new Error('Expected an HTTP endpoint');
+      for (const [headers, status] of [
+        [{}, 401],
+        [{ Authorization: 'Bearer wrong' }, 401],
+        [{ Authorization: `Bearer ${authToken}`, Origin: 'https://untrusted.example' }, 403],
+      ] as const) {
+        const response = await fetch(url, {
+          method: 'POST',
+          headers: {
+            ...headers,
+            'Content-Type': 'application/json',
+            Accept: 'application/json, text/event-stream',
+          },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+        });
+        expect(response.status).toBe(status);
+      }
+    },
+  );
 }, 15000);

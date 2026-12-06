@@ -63,6 +63,14 @@ function escapeRegExp(value: string): string {
 }
 
 export const logger = {
+  event(
+    level: LogLevel,
+    event: 'server_ready' | 'configuration_error',
+    fields: Record<string, unknown>,
+  ): void {
+    const record = { ...fields, timestamp: new Date().toISOString(), level, event };
+    process.stderr.write(`${JSON.stringify(redactForLog(record))}\n`);
+  },
   info: (message: string, meta?: Record<string, unknown>): void => write('info', message, meta),
   warn: (message: string, meta?: Record<string, unknown>): void => write('warn', message, meta),
   error: (message: string, meta?: Record<string, unknown>): void => write('error', message, meta),
