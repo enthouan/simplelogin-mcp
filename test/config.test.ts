@@ -116,16 +116,14 @@ describe('loadConfig', () => {
       );
     });
 
-    it('rejects an empty effective catalog', () => {
-      expect(() => select({ SIMPLELOGIN_DISABLED_TOOLS: TOOL_NAMES.join(',') })).toThrow(
-        /zero tools/,
-      );
-      expect(() =>
+    it('accepts an empty effective catalog from valid exclusions', () => {
+      expect(select({ SIMPLELOGIN_DISABLED_TOOLS: TOOL_NAMES.join(',') })).toEqual([]);
+      expect(
         select({
           SIMPLELOGIN_ENABLED_TOOLS: 'alias_list',
           SIMPLELOGIN_DISABLED_TOOLS: 'alias_list,account_get_info',
         }),
-      ).toThrow(/zero tools/);
+      ).toEqual([]);
     });
   });
 

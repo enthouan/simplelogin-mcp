@@ -2,10 +2,18 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { CallToolResultSchema, type Tool } from '@modelcontextprotocol/sdk/types.js';
+import { createInterface } from 'node:readline';
+import {
+  CallToolResultSchema,
+  InitializeResultSchema,
+  JSONRPCResultResponseSchema,
+  LATEST_PROTOCOL_VERSION,
+  ListToolsResultSchema,
+  type CallToolRequest,
+  type JSONRPCNotification,
+  type JSONRPCRequest,
+  type Tool,
+} from '@modelcontextprotocol/sdk/types.js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TOOL_NAMES } from '../src/tools/catalog.js';
 
@@ -46,51 +54,86 @@ async function unusedPort(): Promise<number> {
   return port;
 }
 
-async function withHttpServer<T>(env: Environment, run: (url: URL) => Promise<T>): Promise<T> {
-  const port = await unusedPort();
+type Exchange = (message: JSONRPCRequest | JSONRPCNotification) => Promise<unknown>;
+
+async function withServer<T>(
+  env: Environment,
+  run: (exchange: Exchange, url?: URL) => Promise<T>,
+): Promise<T> {
+  const port = env['TRANSPORT'] === 'http' ? await unusedPort() : undefined;
+  const url = port ? new URL(`http://${host}:${port}/mcp`) : undefined;
   const child = spawn(process.execPath, entrypoint, {
-    env: { ...env, HOST: host, PORT: String(port) },
-    stdio: ['ignore', 'ignore', 'pipe'],
+    env: port ? { ...env, HOST: host, PORT: String(port) } : env,
+    stdio: 'pipe',
   });
   const closed = once(child, 'close');
+  const lines = createInterface({ input: child.stdout });
   let stderr = '';
   child.stderr.setEncoding('utf8').on('data', (chunk: string) => (stderr += chunk));
+  const exchange: Exchange = async (message) => {
+    if (url) {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${authToken}`,
+          'Content-Type': 'application/json',
+          Accept: 'application/json, text/event-stream',
+          'Mcp-Protocol-Version': LATEST_PROTOCOL_VERSION,
+        },
+        body: JSON.stringify(message),
+        signal: AbortSignal.timeout(8000),
+      });
+      expect(response.status).toBe('id' in message ? 200 : 202);
+      return 'id' in message ? response.json() : undefined;
+    }
+    const reply =
+      'id' in message ? once(lines, 'line', { signal: AbortSignal.timeout(8000) }) : undefined;
+    child.stdin.write(`${JSON.stringify(message)}\n`);
+    return reply && (JSON.parse((await reply)[0] as string) as unknown);
+  };
   try {
-    await vi.waitFor(() => expect(stderr).toContain('server listening'), { timeout: 8000 });
-    return await run(new URL(`http://${host}:${port}/mcp`));
+    if (url)
+      await vi.waitFor(() => expect(stderr).toContain('server listening'), { timeout: 8000 });
+    return await run(exchange, url);
   } finally {
-    child.kill('SIGKILL');
+    child.kill('SIGTERM');
     await closed;
+    lines.close();
   }
 }
 
-async function withClient<T>(env: Environment, run: (client: Client) => Promise<T>): Promise<T> {
-  const client = new Client({ name: 'tool-selection-test', version: '1.0.0' });
-  async function connected(transport: StdioClientTransport | StreamableHTTPClientTransport) {
-    try {
-      await client.connect(transport, { timeout: 8000 });
-      return await run(client);
-    } finally {
-      await client.close();
-    }
+async function connect(exchange: Exchange) {
+  let nextId = 0;
+  async function request(method: string, params?: JSONRPCRequest['params']) {
+    const id = ++nextId;
+    const response = JSONRPCResultResponseSchema.parse(
+      await exchange({ jsonrpc: '2.0', id, method, params }),
+    );
+    expect(response.id).toBe(id);
+    return response.result;
   }
-
-  if (env['TRANSPORT'] === 'stdio') {
-    const transport = new StdioClientTransport({
-      command: process.execPath,
-      args: entrypoint,
-      env,
-      stderr: 'ignore',
-    });
-    return connected(transport);
-  }
-  return withHttpServer(env, (url) =>
-    connected(
-      new StreamableHTTPClientTransport(url, {
-        requestInit: { headers: { Authorization: `Bearer ${authToken}` } },
-      }),
-    ),
+  const init = InitializeResultSchema.parse(
+    await request('initialize', {
+      protocolVersion: LATEST_PROTOCOL_VERSION,
+      capabilities: {},
+      clientInfo: { name: 'tool-selection-test', version: '1.0.0' },
+    }),
   );
+  expect(init.capabilities.tools).toBeDefined();
+  await exchange({ jsonrpc: '2.0', method: 'notifications/initialized' });
+  return {
+    listTools: async () => ListToolsResultSchema.parse(await request('tools/list')),
+    callTool: async (params: CallToolRequest['params']) =>
+      CallToolResultSchema.parse(await request('tools/call', params)),
+    rawCall: (params: CallToolRequest['params'], id: string | number) =>
+      exchange({ jsonrpc: '2.0', id, method: 'tools/call', params }),
+  };
+}
+
+type Client = Awaited<ReturnType<typeof connect>>;
+
+async function withClient<T>(env: Environment, run: (client: Client) => Promise<T>): Promise<T> {
+  return withServer(env, async (exchange) => run(await connect(exchange)));
 }
 
 function environment(mode: Mode, upstream: string, selection: Environment = {}): Environment {
@@ -109,13 +152,14 @@ async function expectExcluded(
   client: Client,
   tool: { name: string; arguments: Record<string, unknown> },
   requests: string[],
+  id: number | string = 7,
 ) {
   const before = requests.length;
-  const result = await client.request({ method: 'tools/call', params: tool }, CallToolResultSchema);
-  expect(result).toMatchObject({ isError: true });
-  expect(JSON.stringify(result.content)).toMatch(
-    new RegExp(`Tool ${tool.name} (?:not found|disabled)`),
-  );
+  expect(await client.rawCall(tool, id)).toEqual({
+    jsonrpc: '2.0',
+    id,
+    error: { code: -32602, message: 'Tool not found' },
+  });
   expect(requests).toHaveLength(before);
 }
 
@@ -132,6 +176,13 @@ describe.each(['stdio', 'http'] as const)('%s tool selection', (mode) => {
       const fixtures: Record<string, unknown> = {
         'GET /api/v2/aliases?page_id=0': { aliases: [alias] },
         'GET /api/aliases/7': alias,
+        'GET /api/stats': { nb_alias: 1, nb_block: 0, nb_forward: 2, nb_reply: 0 },
+        'GET /api/user_info': {
+          name: 'Fixture',
+          email: 'fixture@example.test',
+          is_premium: false,
+          in_trial: false,
+        },
         'GET /api/aliases/7/activities?page_id=0': { activities: [] },
       };
       const denied = route === 'GET /api/aliases/8';
@@ -162,10 +213,54 @@ describe.each(['stdio', 'http'] as const)('%s tool selection', (mode) => {
     expect(tools).toEqual(defaults.filter((tool) => names.includes(tool.name)));
   }
 
-  it('advertises all 27 tools in canonical order by default', () => {
-    expect(defaults).toHaveLength(27);
-    expect(defaults.map((tool) => tool.name)).toEqual(TOOL_NAMES);
-  });
+  const info = 'account_get_info';
+  const stats = 'account_get_stats';
+  const accounts = { SIMPLELOGIN_ENABLED_TOOLS: `${info},${stats}` };
+  const withoutStats = { SIMPLELOGIN_DISABLED_TOOLS: stats };
+  const cases: [string, Environment, string[]][] = [
+    ['default', {}, TOOL_NAMES],
+    ['allow only', accounts, [info, stats]],
+    ['disable only', withoutStats, TOOL_NAMES.filter((name) => name !== stats)],
+    ['partial overlap', { ...accounts, ...withoutStats }, [info]],
+    ['full overlap', { SIMPLELOGIN_ENABLED_TOOLS: info, SIMPLELOGIN_DISABLED_TOOLS: info }, []],
+  ];
+
+  it.each(cases)(
+    'lists and dispatches the complete %s catalog',
+    async (_label, selection, names) => {
+      expect(defaults).toHaveLength(27);
+      await withClient(environment(mode, apiUrl, selection), async (client) => {
+        await expectSelection(client, names);
+        expect(requests).toEqual([]);
+        for (const [name, route] of [
+          [stats, 'GET /api/stats'],
+          [info, 'GET /api/user_info'],
+        ] as const) {
+          const params = { name, arguments: {} };
+          if (names.includes(name)) {
+            const before = requests.length;
+            const result = await client.callTool(params);
+            expect(result.isError).not.toBe(true);
+            expect(requests.slice(before)).toEqual([route]);
+          } else {
+            await expectExcluded(client, params, requests);
+          }
+        }
+        if (!names.includes('settings_get')) {
+          await expectExcluded(client, { name: 'settings_get', arguments: {} }, requests);
+          await expectExcluded(client, confirmedDelete, requests);
+        }
+        await expectExcluded(
+          client,
+          { name: 'missing_tool', arguments: {} },
+          requests,
+          'unknown-name',
+        );
+        await expectSelection(client, names);
+      });
+    },
+    15000,
+  );
 
   it('advertises and calls the three alias inspection tools and rejects other names', async () => {
     await withClient(environment(mode, apiUrl, enabled), async (client) => {
@@ -217,7 +312,7 @@ describe.each(['stdio', 'http'] as const)('%s tool selection', (mode) => {
     });
   }, 15000);
 
-  it('applies exclusions to an enabled tool on every request', async () => {
+  it('keeps overlapping selections isolated across running instances and repeated requests', async () => {
     const env = environment(mode, apiUrl, {
       ...enabled,
       SIMPLELOGIN_DISABLED_TOOLS: 'alias_activity_list',
@@ -229,6 +324,14 @@ describe.each(['stdio', 'http'] as const)('%s tool selection', (mode) => {
         { name: 'alias_activity_list', arguments: { alias_id: 7 } },
         requests,
       );
+      await withClient(
+        environment(mode, apiUrl, { SIMPLELOGIN_ENABLED_TOOLS: stats }),
+        async (other) => {
+          await expectSelection(other, [stats]);
+          await expectExcluded(other, { name: 'alias_get', arguments: { alias_id: 7 } }, requests);
+          await expectExcluded(client, { name: stats, arguments: {} }, requests);
+        },
+      );
       await expectSelection(client, ['alias_list', 'alias_get']);
       expect(requests).toEqual([]);
     });
@@ -236,7 +339,7 @@ describe.each(['stdio', 'http'] as const)('%s tool selection', (mode) => {
 
   it.each([
     ['misspelled_tool', /SIMPLELOGIN_DISABLED_TOOLS.*misspelled_tool/s],
-    [inspection.join(','), /SIMPLELOGIN_DISABLED_TOOLS.*zero tools/s],
+    ['alias_get,,alias_list', /SIMPLELOGIN_DISABLED_TOOLS.*position 2/s],
   ] as const)(
     'exits before readiness with only stderr when excluding %s',
     async (excluded, diagnostic) => {
@@ -264,7 +367,8 @@ describe.each(['stdio', 'http'] as const)('%s tool selection', (mode) => {
 });
 
 it('keeps bearer and Origin checks on the restricted HTTP endpoint', async () => {
-  await withHttpServer(environment('http', 'http://127.0.0.1:9', enabled), async (url) => {
+  await withServer(environment('http', 'http://127.0.0.1:9', enabled), async (_exchange, url) => {
+    if (!url) throw new Error('Expected an HTTP endpoint');
     for (const [headers, status] of [
       [{}, 401],
       [{ Authorization: 'Bearer wrong' }, 401],

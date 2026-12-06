@@ -163,11 +163,6 @@ function resolveToolSelection(config: z.infer<typeof ConfigSchema>): ReadonlySet
   const selected = TOOL_NAMES.filter(
     (name) => (!enabled || enabled.has(name)) && !disabled?.has(name),
   );
-  if (!selected.length) {
-    throw new Error(
-      'Invalid configuration: SIMPLELOGIN_ENABLED_TOOLS and SIMPLELOGIN_DISABLED_TOOLS leave zero tools exposed.',
-    );
-  }
   return new Set(selected);
 }
 

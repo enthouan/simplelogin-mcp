@@ -48,8 +48,10 @@ The HTTP server exposes `POST /mcp` for Streamable HTTP and `GET /health` for pr
 
 Leave both settings unset to expose the full [built-in catalog](../tools/). On stdio and
 Streamable HTTP, every client of an instance can discover and call the same selected tools.
-Calls to excluded names fail before the server contacts SimpleLogin. HTTP authentication still
-applies, and the SimpleLogin API key retains its original permissions.
+Calls to hidden or unknown names return the same JSON-RPC error (`-32602`, `Tool not found`)
+before the server contacts SimpleLogin. If an advertised tool runs and the upstream request
+fails, the response contains a tool result with `isError: true`. HTTP authentication still applies,
+and the SimpleLogin API key retains its original permissions.
 
 - `SIMPLELOGIN_ENABLED_TOOLS` limits the instance to the listed names. With it unset, selection
   starts with the full catalog.
@@ -60,8 +62,8 @@ Use exact, case-sensitive names separated by commas. Surrounding whitespace is t
 repeated names count once. Tools appear in catalog order regardless of the input order. Startup
 fails if either list contains an unknown name, wildcard, group, or empty element. This includes
 blank or whitespace-only settings, leading or trailing commas, and consecutive commas. Every
-disabled name must be valid even when it falls outside the enabled list. At least one tool must
-remain. To remove a setting, unset it or delete its line.
+disabled name must be valid even when it falls outside the enabled list. To remove a setting,
+unset it or delete its line.
 
 **Alias inspection** exposes three tools.
 
@@ -81,6 +83,9 @@ SIMPLELOGIN_DISABLED_TOOLS=alias_delete
 SIMPLELOGIN_ENABLED_TOOLS=alias_list,alias_get,alias_activity_list
 SIMPLELOGIN_DISABLED_TOOLS=alias_activity_list
 ```
+
+To expose an empty catalog intentionally, disable every enabled tool. For example, setting both
+lists to `alias_get` lets the server initialize and makes `tools/list` return `{"tools":[]}`.
 
 Restart the server after changing either setting. For Compose, run `docker compose up -d` to
 recreate the service with the new environment. Reconnect clients and [verify the listed tool
