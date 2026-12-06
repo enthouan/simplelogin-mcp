@@ -179,3 +179,6 @@ jobs:
 
       - name: Verify container MCP discovery and stdio health without networking
         run: pnpm exec tsx .github/scripts/smoke-release-image.ts simplelogin-mcp:smoke
+
+      - name: Verify tool selection through both Compose files
+        run: pnpm exec tsx .github/scripts/smoke-compose-tools.ts

@@ -27,15 +27,15 @@ async function main(): Promise<void> {
   });
 
   if (config.transport === 'stdio') {
-    await startStdio(client);
+    await startStdio(config, client);
   } else {
     startHttp(config, client);
   }
 }
 
 /** Local transport for Claude Desktop / Claude Code: one server over stdio. */
-async function startStdio(client: SimpleLoginClient): Promise<void> {
-  const server = buildServer(client);
+async function startStdio(config: AppConfig, client: SimpleLoginClient): Promise<void> {
+  const server = buildServer(client, config.selectedTools);
   await server.connect(new StdioServerTransport());
   logger.info('server ready', { version: VERSION, transport: 'stdio' });
 
@@ -69,7 +69,7 @@ function startHttp(config: AppConfig, client: SimpleLoginClient): void {
     }
 
     const body = await c.req.json<unknown>().catch(() => undefined);
-    const server = buildServer(client);
+    const server = buildServer(client, config.selectedTools);
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
       enableJsonResponse: true,

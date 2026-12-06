@@ -4,6 +4,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { loadConfig } from '../src/config.js';
+import { TOOL_NAMES } from '../src/tools/catalog.js';
 
 function env(overrides: Record<string, string | undefined>): NodeJS.ProcessEnv {
   return overrides;
@@ -21,6 +22,7 @@ describe('loadConfig', () => {
       allowedOrigins: [],
       allowUnauthenticatedExposure: false,
       requestTimeoutMs: 15000,
+      selectedTools: new Set(TOOL_NAMES),
     });
   });
 
@@ -37,6 +39,8 @@ describe('loadConfig', () => {
           MCP_ALLOWED_ORIGINS: 'https://a.example.com, https://b.example.com',
           ALLOW_UNAUTHENTICATED_EXPOSURE: 'true',
           SL_REQUEST_TIMEOUT_MS: '5000',
+          SIMPLELOGIN_ENABLED_TOOLS: 'alias_get,alias_list',
+          SIMPLELOGIN_DISABLED_TOOLS: 'alias_get',
         }),
       ),
     ).toEqual({
@@ -49,6 +53,79 @@ describe('loadConfig', () => {
       allowedOrigins: ['https://a.example.com', 'https://b.example.com'],
       allowUnauthenticatedExposure: true,
       requestTimeoutMs: 5000,
+      selectedTools: new Set(['alias_list']),
+    });
+  });
+
+  describe('tool selection', () => {
+    function select(overrides: NodeJS.ProcessEnv) {
+      return [...loadConfig({ SL_API_KEY: 'synthetic-key', ...overrides }).selectedTools];
+    }
+
+    it('preserves canonical order, trims names, and deduplicates both lists', () => {
+      expect(select({})).toEqual(TOOL_NAMES);
+      expect(
+        select({
+          SIMPLELOGIN_ENABLED_TOOLS: ' alias_activity_list,alias_get , alias_list,alias_get',
+          SIMPLELOGIN_DISABLED_TOOLS: 'account_get_info, alias_activity_list,alias_activity_list ',
+        }),
+      ).toEqual(['alias_list', 'alias_get']);
+    });
+
+    it.each(['SIMPLELOGIN_ENABLED_TOOLS', 'SIMPLELOGIN_DISABLED_TOOLS'])(
+      'validates every element of %s',
+      (setting) => {
+        for (const value of [
+          '',
+          '  ',
+          ',alias_get',
+          'alias_get,',
+          'alias_get, ,alias_list',
+          'alias_get,,alias_list',
+        ]) {
+          expect(() => select({ [setting]: value })).toThrow(
+            `${setting}: empty tool name at position`,
+          );
+        }
+        for (const name of ['Alias_get', 'alias_*', '*', 'aliases', 'missing_tool']) {
+          expect(() => select({ [setting]: name })).toThrow(`${setting}: unknown tool "${name}"`);
+        }
+      },
+    );
+
+    it('reports invalid names across both lists, including exclusions outside the allowlist', () => {
+      expect(() =>
+        select({
+          SIMPLELOGIN_ENABLED_TOOLS: 'bad_first,alias_get,bad_last',
+          SIMPLELOGIN_DISABLED_TOOLS: 'also_unknown',
+        }),
+      ).toThrow(
+        /SIMPLELOGIN_ENABLED_TOOLS: unknown tool "bad_first" at position 1[\s\S]*"bad_last" at position 3[\s\S]*SIMPLELOGIN_DISABLED_TOOLS: unknown tool "also_unknown"/,
+      );
+    });
+
+    it('keeps credentials out of invalid-name diagnostics', () => {
+      expect(() =>
+        select({
+          SL_API_KEY: ' synthetic-key ',
+          SIMPLELOGIN_DISABLED_TOOLS: ' synthetic-key ,first-part,second-part',
+          MCP_AUTH_TOKEN: 'first-part,second-part',
+        }),
+      ).toThrow(
+        /unknown tool "\[REDACTED\]" at position 1[\s\S]*unknown tool "\[REDACTED\]" at position 2[\s\S]*unknown tool "\[REDACTED\]" at position 3/,
+      );
+    });
+
+    it('rejects an empty effective catalog', () => {
+      expect(() => select({ SIMPLELOGIN_DISABLED_TOOLS: TOOL_NAMES.join(',') })).toThrow(
+        /zero tools/,
+      );
+      expect(() =>
+        select({
+          SIMPLELOGIN_ENABLED_TOOLS: 'alias_list',
+          SIMPLELOGIN_DISABLED_TOOLS: 'alias_list,account_get_info',
+        }),
+      ).toThrow(/zero tools/);
     });
   });
 

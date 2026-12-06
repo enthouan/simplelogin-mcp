@@ -28,9 +28,10 @@ or the SimpleLogin key is valid.
 3. **Check only the relevant boundary.** For HTTP, request `GET /health`. For stdio, confirm the
    client can launch the configured absolute command and reload its configuration.
 
-4. **Verify credentials with a read-only call.** After the client discovers tools, the expected
-   tool is `account_get_stats`. Confirm that it is marked read-only before approving it. Its
-   aggregate counts still pass through the client and its configured model.
+4. **Check discovery, then credentials if needed.** Compare `tools/list` with the instance's
+   [tool selection](../../reference/configuration/#tool-selection). To check API access, choose an
+   enabled read-only tool, such as `account_get_stats` if available. Its results pass through the
+   client and its configured model.
 
 </Steps>
 
@@ -85,7 +86,7 @@ or the SimpleLogin key is valid.
 
 | Symptom                                                     | Check                                                                                                                                                                                                             |
 | ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| SimpleLogin `401`, `403`, or “Invalid API key”              | The key may be wrong, revoked, copied with whitespace, or created on a different instance than `SL_API_URL`. Fix the key, then try `account_get_stats`.                                                           |
+| SimpleLogin `401`, `403`, or “Invalid API key”              | Check for a wrong or revoked key, whitespace, or a mismatch with `SL_API_URL`. After correcting the key, retry an enabled read-only tool if available.                                                            |
 | Timeout or network error                                    | Confirm `SL_API_URL` is reachable from the server process or container and inspect DNS, firewall, proxy, and private-CA settings. Increase `SL_REQUEST_TIMEOUT_MS` only when the instance is expected to be slow. |
 | `429` or a rate-limit error                                 | Respect the surfaced `Retry-After` hint when present. The server does not automatically retry mutations, preventing an ambiguous write from being repeated.                                                       |
 | Response validation error on a self-hosted instance         | Use the web-app origin without `/api` and confirm that the deployment exposes upstream-compatible paths and response shapes. Older versions and forks can differ.                                                 |

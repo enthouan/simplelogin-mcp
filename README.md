@@ -124,7 +124,7 @@ pnpm build
 
 Next, follow the [recipe for your MCP client](https://simplelogin-mcp.com/getting-started/clients/),
 point it at the absolute path to `dist/index.js`, set `TRANSPORT=stdio` and `SL_API_KEY` in its
-private configuration, restart the client, and verify discovery with the documented read-only call.
+private configuration, restart the client, and check the discovered tools.
 
 ### Docker Compose
 
@@ -194,6 +194,10 @@ settings are:
 | `HOST` / `PORT`  | Direct Streamable HTTP listener; defaults to `127.0.0.1:3000`.                          |
 | `MCP_AUTH_TOKEN` | Separate bearer token protecting `POST /mcp`; required for normal non-loopback startup. |
 
+To limit the tools an instance exposes, set `SIMPLELOGIN_ENABLED_TOOLS` or
+`SIMPLELOGIN_DISABLED_TOOLS`. Both are optional. See the
+[tool selection rules and examples](https://simplelogin-mcp.com/reference/configuration/#tool-selection).
+
 See the complete [configuration reference](https://simplelogin-mcp.com/reference/configuration/)
 for Compose publishing, allowed browser origins, timeouts, private CAs, and proxy variables.
 
@@ -210,10 +214,9 @@ Codex, Claude Code, Claude Desktop, VS Code, and OpenCode. The
 [compatibility page](https://simplelogin-mcp.com/getting-started/compatibility/) records the scope
 and limitations of current evidence.
 
-After the client discovers the server, ask: “Can you show me my SimpleLogin account usage?” The
-expected tool is `account_get_stats`, a read-only call that takes no arguments and returns aggregate
-account counts. A successful call verifies the client connection and access to SimpleLogin;
-`GET /health` checks only that the HTTP server is running.
+Connect the client and compare the names returned by `tools/list` with the configured selection.
+Discovery requires no call to SimpleLogin. To verify API access as well, you can run
+`account_get_stats` if it is enabled. This read-only tool returns aggregate account counts.
 
 ## Self-hosted SimpleLogin
 

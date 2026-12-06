@@ -7,12 +7,12 @@
  * cannot be deleted.
  */
 import { z } from 'zod';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { ToolRegistrar } from './index.js';
 import type { SimpleLoginClient } from '../client/simplelogin.js';
 import { toolAnnotations } from './catalog.js';
 import { runTool } from './helpers.js';
 
-export function registerMailboxTools(server: McpServer, client: SimpleLoginClient): void {
+export function registerMailboxTools(server: ToolRegistrar, client: SimpleLoginClient): void {
   server.registerTool(
     'mailbox_list',
     {

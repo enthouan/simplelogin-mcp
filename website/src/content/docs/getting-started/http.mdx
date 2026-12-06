@@ -15,7 +15,9 @@ small health endpoint at `GET /health`.
 ## Connect a client
 
 <Steps>
-1. **Start on loopback.** Keep `HOST=127.0.0.1` for same-machine access.
+1. **Start on loopback.** Keep `HOST=127.0.0.1` for same-machine access. Set any
+   [tool selection](../../reference/configuration/#tool-selection) in the server's environment
+   before launch. The selection applies to every client of this endpoint.
 2. **Verify health.** Request `http://127.0.0.1:3000/health`.
 3. **Register the endpoint.** Point a Streamable HTTP client at
    `http://127.0.0.1:3000/mcp`.
@@ -37,8 +39,7 @@ not add CORS response headers, handle preflight requests, or replace authenticat
 
 ## Verify through MCP
 
-The health endpoint does not exercise MCP discovery or the SimpleLogin API. After registering the
-endpoint in a client, verify the complete read-only path.
+The health endpoint checks the HTTP process. Use MCP discovery to verify which tools it exposes.
 
 <VerifySetup />
 

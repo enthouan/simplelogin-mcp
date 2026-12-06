@@ -11,11 +11,24 @@ import { registerMailboxTools } from './mailboxes.js';
 import { registerCustomDomainTools } from './domains.js';
 import { registerAccountTools } from './account.js';
 
-/** Wire all SimpleLogin tools onto the given server. */
-export function registerAllTools(server: McpServer, client: SimpleLoginClient): void {
-  registerAliasTools(server, client);
-  registerContactTools(server, client);
-  registerMailboxTools(server, client);
-  registerCustomDomainTools(server, client);
-  registerAccountTools(server, client);
+export type ToolRegistrar = Pick<McpServer, 'registerTool'>;
+
+/** Without an instance selection, metadata capture and SDK callers get the full catalog. */
+export function registerAllTools(
+  server: ToolRegistrar,
+  client: SimpleLoginClient,
+  selectedTools?: ReadonlySet<string>,
+): void {
+  const registrar: ToolRegistrar = {
+    registerTool(name, options, callback) {
+      const tool = server.registerTool(name, options, callback);
+      if (selectedTools && !selectedTools.has(name)) tool.disable();
+      return tool;
+    },
+  };
+  registerAliasTools(registrar, client);
+  registerContactTools(registrar, client);
+  registerMailboxTools(registrar, client);
+  registerCustomDomainTools(registrar, client);
+  registerAccountTools(registrar, client);
 }
