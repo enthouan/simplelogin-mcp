@@ -3,7 +3,7 @@
  * multi-line error surfaced on invalid environments.
  */
 import { describe, it, expect } from 'vitest';
-import { loadConfig } from '../src/config.js';
+import { ConfigurationError, loadConfig } from '../src/config.js';
 import { TOOL_NAMES } from '../src/tools/catalog.js';
 
 function env(overrides: Record<string, string | undefined>): NodeJS.ProcessEnv {
@@ -88,7 +88,9 @@ describe('loadConfig', () => {
           );
         }
         for (const name of ['Alias_get', 'alias_*', '*', 'aliases', 'missing_tool']) {
-          expect(() => select({ [setting]: name })).toThrow(`${setting}: unknown tool "${name}"`);
+          expect(() => select({ [setting]: name })).toThrow(
+            `${setting}: unknown tool at position 1`,
+          );
         }
       },
     );
@@ -100,32 +102,39 @@ describe('loadConfig', () => {
           SIMPLELOGIN_DISABLED_TOOLS: 'also_unknown',
         }),
       ).toThrow(
-        /SIMPLELOGIN_ENABLED_TOOLS: unknown tool "bad_first" at position 1[\s\S]*"bad_last" at position 3[\s\S]*SIMPLELOGIN_DISABLED_TOOLS: unknown tool "also_unknown"/,
+        expect.objectContaining({
+          issues: [
+            { setting: 'SIMPLELOGIN_ENABLED_TOOLS', reason: 'unknown tool', position: 1 },
+            { setting: 'SIMPLELOGIN_ENABLED_TOOLS', reason: 'unknown tool', position: 3 },
+            { setting: 'SIMPLELOGIN_DISABLED_TOOLS', reason: 'unknown tool', position: 1 },
+          ],
+        }),
       );
     });
 
     it('keeps credentials out of invalid-name diagnostics', () => {
-      expect(() =>
+      try {
         select({
           SL_API_KEY: ' synthetic-key ',
           SIMPLELOGIN_DISABLED_TOOLS: ' synthetic-key ,first-part,second-part',
           MCP_AUTH_TOKEN: 'first-part,second-part',
-        }),
-      ).toThrow(
-        /unknown tool "\[REDACTED\]" at position 1[\s\S]*unknown tool "\[REDACTED\]" at position 2[\s\S]*unknown tool "\[REDACTED\]" at position 3/,
-      );
+        });
+      } catch (error) {
+        expect(error).toBeInstanceOf(ConfigurationError);
+        expect(String(error)).not.toMatch(/synthetic-key|first-part|second-part/);
+        return;
+      }
+      expect.fail('Expected invalid tool names to fail configuration');
     });
 
-    it('rejects an empty effective catalog', () => {
-      expect(() => select({ SIMPLELOGIN_DISABLED_TOOLS: TOOL_NAMES.join(',') })).toThrow(
-        /zero tools/,
-      );
-      expect(() =>
+    it('accepts an empty effective catalog from valid exclusions', () => {
+      expect(select({ SIMPLELOGIN_DISABLED_TOOLS: TOOL_NAMES.join(',') })).toEqual([]);
+      expect(
         select({
           SIMPLELOGIN_ENABLED_TOOLS: 'alias_list',
           SIMPLELOGIN_DISABLED_TOOLS: 'alias_list,account_get_info',
         }),
-      ).toThrow(/zero tools/);
+      ).toEqual([]);
     });
   });
 
@@ -141,14 +150,14 @@ describe('loadConfig', () => {
   describe('HTTP exposure guard', () => {
     it('refuses a non-loopback bind with no auth token', () => {
       expect(() => loadConfig(env({ SL_API_KEY: 'k', HOST: '0.0.0.0' }))).toThrowError(
-        /Refusing to start[\s\S]*HOST=0\.0\.0\.0[\s\S]*MCP_AUTH_TOKEN/,
+        /MCP_AUTH_TOKEN: A non-loopback HTTP bind requires authentication/,
       );
     });
 
     it('treats a blank auth token as missing', () => {
       expect(() =>
         loadConfig(env({ SL_API_KEY: 'k', HOST: '0.0.0.0', MCP_AUTH_TOKEN: '' })),
-      ).toThrowError(/Refusing to start[\s\S]*MCP_AUTH_TOKEN/);
+      ).toThrowError(/MCP_AUTH_TOKEN: A non-loopback HTTP bind requires authentication/);
     });
 
     it('allows a non-loopback bind when a token is set', () => {
