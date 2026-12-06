@@ -410,9 +410,10 @@ release_dir=$(mktemp -d)
   repo=enthouan/simplelogin-mcp
   tag=$RELEASE_TAG
   version=${tag#v}
-  [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && $RELEASE_IMAGE_DIGEST =~ ^sha256:[0-9a-f]{64}$ ]]
-  [[ $(git rev-parse "refs/tags/${tag}^{commit}") == "$RELEASE_COMMIT" ]]
-  [[ $(gh api "repos/$repo/commits/$tag" --jq .sha) == "$RELEASE_COMMIT" ]]
+  [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && $RELEASE_COMMIT =~ ^[0-9a-f]{40}$ ]] || exit 1
+  [[ $RELEASE_IMAGE_DIGEST =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
+  test "$(git rev-parse "refs/tags/${tag}^{commit}")" = "$RELEASE_COMMIT"
+  test "$(gh api "repos/$repo/commits/$tag" --jq .sha)" = "$RELEASE_COMMIT"
   package_url=$(gh api --paginate "/users/enthouan/packages/container/simplelogin-mcp/versions?per_page=100" |
     jq -esr --arg v "$version" --arg d "$RELEASE_IMAGE_DIGEST" '
       [.[][] | select(.name == $d and (.metadata.container.tags | index($v))) | .html_url]
@@ -420,10 +421,24 @@ release_dir=$(mktemp -d)
 
   notes=$release_dir/candidate.md
   git show "${RELEASE_COMMIT}:CHANGELOG.md" | awk -v tag="$tag" '
-    /^## / { selected = ($0 == "## " tag); next }
+    /^## / { selected = ($0 == "## " tag); if (selected) count++; next }
     selected { print }
+    END { if (count != 1) exit 1 }
   ' > "$notes"
   grep -q '[^[:space:]]' "$notes"
+
+  hub_link=" · [Docker Hub](https://hub.docker.com/r/$repo)"
+  hub_status=
+  case $DOCKER_HUB_STATUS in
+    available)
+      curl -fsSL "https://hub.docker.com/v2/repositories/$repo/tags/$version" |
+        jq -e --arg v "$version" --arg d "$RELEASE_IMAGE_DIGEST" \
+          '.name == $v and .digest == $d' >/dev/null
+      hub_status="Also available as \`docker.io/$repo:$version\`." ;;
+    pending) hub_status="Docker Hub publication is pending." ;;
+    disabled) hub_link= ;;
+    *) echo 'Set DOCKER_HUB_STATUS to available, pending or disabled.' >&2; exit 1 ;;
+  esac
 
   cat >> "$notes" <<EOF
 
@@ -433,21 +448,11 @@ release_dir=$(mktemp -d)
 docker pull ghcr.io/$repo:$version
 \`\`\`
 
-Supports \`linux/amd64\` and \`linux/arm64\`. [Docker Compose — Streamable HTTP](https://simplelogin-mcp.com/getting-started/docker/) · [Set up your MCP client](https://simplelogin-mcp.com/getting-started/clients/)
+Supports \`linux/amd64\` and \`linux/arm64\`. [Docker Compose — Streamable HTTP](https://simplelogin-mcp.com/getting-started/docker/) · [Set up your MCP client](https://simplelogin-mcp.com/getting-started/clients/)$hub_link
 
 To build from [tagged source](https://github.com/$repo/tree/$tag), follow [Local stdio](https://simplelogin-mcp.com/getting-started/stdio/#configure-a-client).
 EOF
-  hub_link="[Docker Hub](https://hub.docker.com/r/$repo)"
-  case $DOCKER_HUB_STATUS in
-    available)
-      curl -fsSL "https://hub.docker.com/v2/repositories/$repo/tags/$version" |
-        jq -e --arg v "$version" --arg d "$RELEASE_IMAGE_DIGEST" \
-          '.name == $v and .digest == $d' >/dev/null
-      printf '\nAlso available as `docker.io/%s:%s`. %s\n' "$repo" "$version" "$hub_link" >> "$notes" ;;
-    pending) printf '\nDocker Hub publication is pending. %s\n' "$hub_link" >> "$notes" ;;
-    disabled) ;;
-    *) echo 'Set DOCKER_HUB_STATUS to available, pending or disabled.' >&2; exit 1 ;;
-  esac
+  if [ -n "$hub_status" ]; then printf '\n%s\n' "$hub_status" >> "$notes"; fi
 
   cat >> "$notes" <<EOF
 
@@ -459,16 +464,22 @@ EOF
 
 After connecting, discover the selected tools and verify a read-only call. [Verify through MCP](https://simplelogin-mcp.com/getting-started/docker/#verify-through-mcp)
 EOF
-  mv "$notes" "$release_dir/body.md"
+  mv "$notes" "$release_dir/$tag-$RELEASE_COMMIT.md"
 )
 ```
 
-Review `$release_dir/body.md`. In the same shell, publish that file with zero uploaded assets.
+Review `$release_dir/$RELEASE_TAG-$RELEASE_COMMIT.md`. In the same shell, publish that file with zero uploaded assets.
 GitHub supplies **Source code (zip)** and **Source code (tar.gz)**.
 
 ```bash
-gh release create "$RELEASE_TAG" --repo enthouan/simplelogin-mcp --verify-tag \
-  --title "$RELEASE_TAG" --notes-file "$release_dir/body.md"
+(
+  set -euo pipefail
+  notes="$release_dir/$RELEASE_TAG-$RELEASE_COMMIT.md"
+  grep -q '[^[:space:]]' "$notes"
+  test "$(gh api "repos/enthouan/simplelogin-mcp/commits/$RELEASE_TAG" --jq .sha)" = "$RELEASE_COMMIT"
+  gh release create "$RELEASE_TAG" --repo enthouan/simplelogin-mcp --verify-tag \
+    --title "$RELEASE_TAG" --notes-file "$notes"
+)
 ```
 
 Read back the body and asset count, then download and check both public source archives:
@@ -477,8 +488,8 @@ Read back the body and asset count, then download and check both public source a
 (
   set -euo pipefail
   gh api "repos/enthouan/simplelogin-mcp/releases/tags/$RELEASE_TAG" > "$release_dir/release.json"
-  jq -e --arg tag "$RELEASE_TAG" --rawfile notes "$release_dir/body.md" '
-    .name == $tag and .tag_name == $tag and (.assets | length) == 0 and
+  jq -e --arg tag "$RELEASE_TAG" --rawfile notes "$release_dir/$RELEASE_TAG-$RELEASE_COMMIT.md" '
+    .name == $tag and .tag_name == $tag and .draft == false and .prerelease == false and .assets == [] and
     ((.body | rtrimstr("\n")) == ($notes | rtrimstr("\n")))
   ' "$release_dir/release.json"
   curl -fsSL "$(jq -er .zipball_url "$release_dir/release.json")" -o "$release_dir/source.zip"
@@ -487,6 +498,12 @@ Read back the body and asset count, then download and check both public source a
   tar -tzf "$release_dir/source.tar.gz" >/dev/null
 )
 ```
+
+Confirm each archive’s embedded commit (ZIP comment or tar PAX `comment`) equals `RELEASE_COMMIT`.
+Extract each into a fresh directory and compare its `package.json` version with `${RELEASE_TAG#v}`.
+Repeat the clean source build and initialize the downloaded server with the
+[Local stdio](https://simplelogin-mcp.com/getting-started/stdio/#configure-a-client) client setup.
+Record the reported version and read-only tool check with the release evidence.
 
 ## Milestone Closure
 
