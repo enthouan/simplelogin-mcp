@@ -157,7 +157,10 @@ removes the oldest unused keys and then the oldest used keys when an account alr
 server's API-key limit. This is implementation evidence, not a stable product contract: the current
 dashboard and, for self-hosted users, the behavior of that instance remain authoritative.
 
-### simplelogin-mcp reports `401`, `403`, or “Invalid API key”
+### SimpleLogin rejects the API key
+
+An invalid key can produce a SimpleLogin HTTP `401` response. Read the tool's error message for
+the specific cause before changing the key.
 
 - Remove accidental whitespace or quotation marks from the stored value.
 - Confirm the key came from the same instance configured in `SL_API_URL`.

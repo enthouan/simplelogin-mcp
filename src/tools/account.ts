@@ -19,8 +19,10 @@ export function registerAccountTools(server: ToolRegistrar, client: SimpleLoginC
     {
       title: 'Get account info',
       description:
-        "Return the authenticated SimpleLogin user's info: name, email, premium/trial status, " +
-        'and free-plan alias limit. Useful as a quick check that the configured API key is valid.',
+        'Get account name, email, and premium/trial status, plus the free-plan alias limit ' +
+        'when available. A successful response confirms access with the configured API key. ' +
+        'SimpleLogin can reject an invalid key with HTTP 401. The tool reports that response ' +
+        'as an MCP error (isError=true). Read the error text to diagnose the failure.',
       annotations: toolAnnotations('account_get_info'),
     },
     () => runTool(() => client.getUserInfo()),

@@ -112,8 +112,9 @@ describe('request construction', () => {
 
 describe('alias list', () => {
   it('uses GET with page and filter query params and no body', async () => {
-    const { client, calls } = stubClient(jsonResponse({ aliases: [ALIAS] }));
-    await client.listAliases({ pageId: 2, filter: 'pinned' });
+    const payload = { aliases: [ALIAS] };
+    const { client, calls } = stubClient(jsonResponse(payload));
+    await expect(client.listAliases({ pageId: 2, filter: 'pinned' })).resolves.toEqual(payload);
 
     const call = calls[0]!;
     expect(call.method).toBe('GET');
@@ -123,9 +124,11 @@ describe('alias list', () => {
     expect(call.body).toBeUndefined();
   });
 
-  it('switches to POST with a body when a search query is present', async () => {
+  it('sends a search query by POST and preserves an empty aliases array', async () => {
     const { client, calls } = stubClient(jsonResponse({ aliases: [] }));
-    await client.listAliases({ pageId: 0, query: 'amazon' });
+    await expect(client.listAliases({ pageId: 0, query: 'amazon' })).resolves.toEqual({
+      aliases: [],
+    });
 
     const call = calls[0]!;
     expect(call.method).toBe('POST');
@@ -175,8 +178,10 @@ describe('alias activity list', () => {
 
 describe('alias creation request shapes', () => {
   it('random alias sends note in the body and mode/hostname in the query', async () => {
-    const { client, calls } = stubClient(jsonResponse(ALIAS));
-    await client.createRandomAlias({ mode: 'word', note: 'shopping', hostname: 'shop.com' });
+    const { client, calls } = stubClient(jsonResponse({ ...ALIAS, alias: ALIAS.email }, 201));
+    await expect(
+      client.createRandomAlias({ mode: 'word', note: 'shopping', hostname: 'shop.com' }),
+    ).resolves.toEqual(ALIAS);
 
     const call = calls[0]!;
     expect(call.method).toBe('POST');
@@ -187,17 +192,21 @@ describe('alias creation request shapes', () => {
   });
 
   it('custom alias sends prefix, signed suffix, and mailbox ids', async () => {
-    const { client, calls } = stubClient(jsonResponse(ALIAS));
-    await client.createCustomAlias({
-      aliasPrefix: 'foo',
-      signedSuffix: '.sig123',
-      mailboxIds: [1, 2],
-      note: 'n',
-      name: 'N',
-    });
+    const { client, calls } = stubClient(jsonResponse({ ...ALIAS, alias: ALIAS.email }, 201));
+    await expect(
+      client.createCustomAlias({
+        aliasPrefix: 'foo',
+        signedSuffix: '.sig123',
+        mailboxIds: [1, 2],
+        note: 'n',
+        name: 'N',
+        hostname: 'shop.com',
+      }),
+    ).resolves.toEqual(ALIAS);
 
     const call = calls[0]!;
     expect(call.url.pathname).toBe('/api/v3/alias/custom/new');
+    expect(call.url.searchParams.get('hostname')).toBe('shop.com');
     expect(call.body).toEqual({
       alias_prefix: 'foo',
       signed_suffix: '.sig123',

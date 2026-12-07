@@ -17,11 +17,12 @@ export function registerContactTools(server: ToolRegistrar, client: SimpleLoginC
     {
       title: 'List alias contacts',
       description:
-        'List the contacts (reverse aliases) for a single SimpleLogin alias, 20 per page. Each ' +
-        'contact is an address the alias can correspond with: it carries the contact email, a ' +
-        'reverse_alias_address the user sends to in order to reach that contact from the alias, ' +
-        'whether forwarding from it is blocked (block_forward), and when it was last emailed. ' +
-        'Use page_id for pagination (starts at 0).',
+        'Find existing contacts for an alias. For alias_id, use the numeric id from alias_list, ' +
+        'either alias creation tool, or another known alias record. ' +
+        'Use page_id starting at 0, with up to 20 contacts per page. Returns { contacts: [...] } ' +
+        'with recipient addresses and block_forward states. ' +
+        "Use a contact's id as contact_id in contact_set_blocked or contact_delete. To email " +
+        'the contact from an owning mailbox, use reverse_alias_address or the formatted reverse_alias.',
       inputSchema: {
         alias_id: z.number().int().describe('Numeric id of the alias whose contacts to list.'),
         page_id: z
@@ -47,9 +48,10 @@ export function registerContactTools(server: ToolRegistrar, client: SimpleLoginC
         'Create a contact (reverse alias) on an alias so the user can send mail from the alias ' +
         'to that contact while keeping their real mailbox hidden. Pass the recipient as a bare ' +
         'address ("first@example.com") or an RFC-5322 display form ("First Last ' +
-        '<first@example.com>"). The response includes the reverse_alias_address to send to; ' +
-        'existed=true means the contact already existed and nothing was created. Creating ' +
-        'reverse aliases may require a premium SimpleLogin plan.',
+        '<first@example.com>"). Use the returned reverse_alias_address or formatted reverse_alias ' +
+        'as the recipient. An existing contact can return only { existed: true }. Use ' +
+        'contact_list to look up an existing address if needed. Creating reverse aliases may ' +
+        'require a premium SimpleLogin plan.',
       inputSchema: {
         alias_id: z.number().int().describe('Numeric id of the alias to create the contact on.'),
         contact: z

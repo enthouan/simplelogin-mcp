@@ -19,6 +19,8 @@ when you recreate the service. [Docker Compose controls](https://simplelogin-mcp
   ([Docker Compose controls](https://simplelogin-mcp.com/reference/configuration/#docker-compose-controls) · [#168](https://github.com/enthouan/simplelogin-mcp/pull/168))
 - Update the HTTP transport dependencies to Hono 4.13.23 and its Node.js adapter 2.1.11.
   ([#166](https://github.com/enthouan/simplelogin-mcp/pull/166))
+- Clarify which tools to use for alias, domain, and contact workflows, how to reuse returned IDs,
+  and how account-info calls report API-key errors.
 
 ### Fixed
 

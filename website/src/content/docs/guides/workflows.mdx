@@ -36,14 +36,19 @@ Apply the same sequence to each workflow:
 
 <Steps>
 
-1. **Find existing aliases.** Use `alias_list` with bounded pages and optional filters.
+1. **Find existing aliases.** Use `alias_list` to search or filter. Pass a returned numeric `id`
+   as `alias_id` in follow-up calls such as `alias_get`.
 
-2. **Create only when needed.** Choose `alias_create_random` or inspect `alias_options_get` before
-   `alias_create_custom`.
+2. **Choose how to create the address.** Use `alias_create_random` for a generated address. For a
+   chosen prefix and suffix, call `alias_create_custom` with the exact `signed_suffix` returned by
+   `alias_options_get` and mailbox IDs from `mailbox_list`. Both creation tools return the alias's
+   `email` and `id`. [Tool reference](../../reference/tools/#alias_create_custom)
 
 3. **Update supported fields.** `alias_update` changes note, name, mailboxes, PGP, or pinned state.
+   It returns `{ ok: true }` on success. Use `alias_get` to read back the alias.
 
-4. **Set enabled state explicitly.** Use `alias_set_enabled`; `alias_update` does not toggle it.
+4. **Set enabled state explicitly.** Use `alias_set_enabled` to enable or disable the alias and
+   read the resulting state.
 
 </Steps>
 
@@ -65,16 +70,18 @@ Apply the same sequence to each workflow:
 
 <Steps>
 
-1. **List existing reverse aliases.** `contact_list` checks recipients already attached to an alias.
+1. **List existing reverse aliases.** Pass the alias's numeric `id` as `alias_id` to
+   `contact_list`. The result contains the existing contacts and their reverse-alias addresses.
 
-2. **Create or reuse one.** `contact_create` returns an existing contact when appropriate.
+2. **Create or reuse one.** Use `contact_create` for the recipient. If the result says
+   `existed: true` and omits the reverse-alias address, find it with `contact_list`.
 
 3. **Send from the owning mailbox.** Address the actual message to the returned reverse-alias
    address from a real mailbox that owns the alias. simplelogin-mcp creates the routing address; it
    does not compose or send the email.
 
-4. **Block before deleting.** `contact_set_blocked` is reversible; `contact_delete` is permanent
-   and requires `confirm=true`.
+4. **Block before deleting.** Use the contact's `id` as `contact_id` for `contact_set_blocked`
+   or `contact_delete`. Blocking is reversible. Deletion is permanent and requires `confirm=true`.
 
 </Steps>
 
@@ -84,11 +91,13 @@ Apply the same sequence to each workflow:
 
 1. **Inspect mailbox destinations.** `mailbox_list` reports verification and default state.
 
-2. **Inspect custom domains.** `custom_domain_list` reports existing domains; the server does not
-   claim domain creation or DNS management.
+2. **Inspect custom domains.** `custom_domain_list` supplies the domain IDs for
+   `custom_domain_update` and `custom_domain_trash_list`. Manage domain creation and DNS in the
+   SimpleLogin web app.
 
 3. **Review account settings.** Read with `settings_get` before applying supported changes through
-   `settings_update`.
+   `settings_update`. Use `alias_domains_list` to see the choices for
+   `random_alias_default_domain`. [Tool reference](../../reference/tools/#alias_domains_list)
 
 </Steps>
 

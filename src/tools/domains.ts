@@ -22,10 +22,11 @@ export function registerCustomDomainTools(server: ToolRegistrar, client: SimpleL
     {
       title: 'List custom domains',
       description:
-        "List the account's custom domains, each with its id, domain name, verification " +
-        'status, alias count, catch-all and random-prefix-generation flags, display name, ' +
-        'and the mailboxes that receive its mail. Use the returned ids with ' +
-        'custom_domain_update and custom_domain_trash_list.',
+        "Inspect the account's custom domains. Returns { custom_domains: [...] } with domain " +
+        'IDs, verification status, alias counts, catch-all and random-prefix settings, display ' +
+        'names, and receiving mailboxes. Pass a domain id as custom_domain_id in ' +
+        'custom_domain_update or custom_domain_trash_list. For random-alias domain choices, ' +
+        'use alias_domains_list.',
       annotations: toolAnnotations('custom_domain_list'),
     },
     () => runTool(() => client.listCustomDomains()),
