@@ -22,7 +22,7 @@ when you recreate the service. [Docker Compose controls](https://simplelogin-mcp
 - Clarify which tools to use for alias, domain, and contact workflows, how to reuse returned IDs,
   and how account-info calls report API-key errors. ([#177](https://github.com/enthouan/simplelogin-mcp/pull/177))
 - Give startup `configuration_error` issues stable reason codes and use an optional `message`
-  field for operator guidance. ([Startup events](https://simplelogin-mcp.com/guides/operations/#startup-events))
+  field for operator guidance. ([Startup events](https://simplelogin-mcp.com/guides/operations/#startup-events) · [#179](https://github.com/enthouan/simplelogin-mcp/pull/179))
 
 ### Fixed
 
