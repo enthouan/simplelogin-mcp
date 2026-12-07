@@ -75,21 +75,29 @@ describe('loadConfig', () => {
     it.each(['SIMPLELOGIN_ENABLED_TOOLS', 'SIMPLELOGIN_DISABLED_TOOLS'])(
       'validates every element of %s',
       (setting) => {
-        for (const value of [
-          '',
-          '  ',
-          ',alias_get',
-          'alias_get,',
-          'alias_get, ,alias_list',
-          'alias_get,,alias_list',
-        ]) {
+        for (const [value, position] of [
+          ['', 1],
+          ['  ', 1],
+          [',alias_get', 1],
+          ['alias_get,', 2],
+          ['alias_get, ,alias_list', 2],
+          ['alias_get,,alias_list', 2],
+        ] as const) {
           expect(() => select({ [setting]: value })).toThrow(
-            `${setting}: empty tool name at position`,
+            expect.objectContaining({
+              message: expect.stringContaining(
+                `${setting}: empty tool name at position ${position}`,
+              ) as unknown,
+              issues: [{ setting, reason: 'blank', position }],
+            }),
           );
         }
         for (const name of ['Alias_get', 'alias_*', '*', 'aliases', 'missing_tool']) {
           expect(() => select({ [setting]: name })).toThrow(
-            `${setting}: unknown tool at position 1`,
+            expect.objectContaining({
+              message: expect.stringContaining(`${setting}: unknown tool at position 1`) as unknown,
+              issues: [{ setting, reason: 'unknown', position: 1 }],
+            }),
           );
         }
       },
@@ -104,9 +112,9 @@ describe('loadConfig', () => {
       ).toThrow(
         expect.objectContaining({
           issues: [
-            { setting: 'SIMPLELOGIN_ENABLED_TOOLS', reason: 'unknown tool', position: 1 },
-            { setting: 'SIMPLELOGIN_ENABLED_TOOLS', reason: 'unknown tool', position: 3 },
-            { setting: 'SIMPLELOGIN_DISABLED_TOOLS', reason: 'unknown tool', position: 1 },
+            { setting: 'SIMPLELOGIN_ENABLED_TOOLS', reason: 'unknown', position: 1 },
+            { setting: 'SIMPLELOGIN_ENABLED_TOOLS', reason: 'unknown', position: 3 },
+            { setting: 'SIMPLELOGIN_DISABLED_TOOLS', reason: 'unknown', position: 1 },
           ],
         }),
       );
@@ -122,6 +130,7 @@ describe('loadConfig', () => {
       } catch (error) {
         expect(error).toBeInstanceOf(ConfigurationError);
         expect(String(error)).not.toMatch(/synthetic-key|first-part|second-part/);
+        expect(JSON.stringify(error)).not.toMatch(/synthetic-key|first-part|second-part/);
         return;
       }
       expect.fail('Expected invalid tool names to fail configuration');
@@ -148,16 +157,26 @@ describe('loadConfig', () => {
   });
 
   describe('HTTP exposure guard', () => {
-    it('refuses a non-loopback bind with no auth token', () => {
-      expect(() => loadConfig(env({ SL_API_KEY: 'k', HOST: '0.0.0.0' }))).toThrowError(
-        /MCP_AUTH_TOKEN: A non-loopback HTTP bind requires authentication/,
+    it.each([
+      ['an absent', {}],
+      ['a blank', { MCP_AUTH_TOKEN: '' }],
+    ] as const)('refuses a non-loopback bind with %s auth token', (_label, auth) => {
+      expect(() => loadConfig(env({ SL_API_KEY: 'k', HOST: '0.0.0.0', ...auth }))).toThrowError(
+        expect.objectContaining({
+          message: expect.stringContaining(
+            'MCP_AUTH_TOKEN: A non-loopback HTTP bind requires authentication',
+          ) as unknown,
+          issues: [
+            {
+              setting: 'MCP_AUTH_TOKEN',
+              reason: 'invalid',
+              message: expect.stringContaining(
+                'Set MCP_AUTH_TOKEN, bind HOST to loopback',
+              ) as unknown,
+            },
+          ],
+        }),
       );
-    });
-
-    it('treats a blank auth token as missing', () => {
-      expect(() =>
-        loadConfig(env({ SL_API_KEY: 'k', HOST: '0.0.0.0', MCP_AUTH_TOKEN: '' })),
-      ).toThrowError(/MCP_AUTH_TOKEN: A non-loopback HTTP bind requires authentication/);
     });
 
     it('allows a non-loopback bind when a token is set', () => {
@@ -191,11 +210,28 @@ describe('loadConfig', () => {
     ).toThrowError(/ALLOW_UNAUTHENTICATED_EXPOSURE/);
   });
 
-  it('throws a readable error naming SL_API_KEY when it is missing', () => {
-    expect(() => loadConfig(env({}))).toThrowError(
-      /Invalid configuration:[\s\S]*SL_API_KEY[\s\S]*non-empty SimpleLogin API key/,
-    );
-  });
+  it.each([
+    ['absent', {}, 'missing'],
+    ['empty', { SL_API_KEY: '' }, 'invalid'],
+  ] as const)(
+    'gives safe guidance and a stable code for an %s SL_API_KEY',
+    (_label, settings, reason) => {
+      expect(() => loadConfig(env(settings))).toThrowError(
+        expect.objectContaining({
+          message: expect.stringMatching(
+            /Invalid configuration:[\s\S]*SL_API_KEY[\s\S]*non-empty SimpleLogin API key/,
+          ) as unknown,
+          issues: [
+            {
+              setting: 'SL_API_KEY',
+              reason,
+              message: expect.stringContaining('non-empty SimpleLogin API key') as unknown,
+            },
+          ],
+        }),
+      );
+    },
+  );
 
   it('rejects an out-of-range port', () => {
     expect(() => loadConfig(env({ SL_API_KEY: 'k', PORT: '0' }))).toThrowError(/PORT/);
@@ -226,15 +262,24 @@ describe('loadConfig', () => {
   });
 
   it('does not echo invalid environment values in configuration errors', () => {
-    let message = '';
+    const privateValue = 'unrelated-private-value';
     try {
-      loadConfig(env({ SL_API_KEY: 'k', TRANSPORT: 'secret-token-value' }));
+      loadConfig(
+        env({
+          SL_API_KEY: 'k',
+          TRANSPORT: privateValue,
+          PORT: privateValue,
+          SL_API_URL: privateValue,
+        }),
+      );
     } catch (error) {
-      message = error instanceof Error ? error.message : String(error);
+      expect(error).toBeInstanceOf(ConfigurationError);
+      expect(String(error)).toContain('TRANSPORT');
+      expect(String(error)).not.toContain(privateValue);
+      expect(JSON.stringify(error)).not.toContain(privateValue);
+      return;
     }
-
-    expect(message).toContain('TRANSPORT');
-    expect(message).not.toContain('secret-token-value');
+    expect.fail('Expected invalid environment values to fail configuration');
   });
 
   it('lists every offending field in a single error', () => {
