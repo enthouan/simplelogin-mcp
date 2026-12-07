@@ -23,7 +23,7 @@ when you recreate the service. [Docker Compose controls](https://simplelogin-mcp
 ### Fixed
 
 - Update the `cross-spawn` dependency used by the MCP SDK and test tooling to 7.1.2, which fixes
-  a Windows command-injection vulnerability. ([GitHub advisory](https://github.com/advisories/GHSA-ghv9-86vm-4v8m))
+  a Windows command-injection vulnerability. ([GitHub advisory](https://github.com/advisories/GHSA-ghv9-86vm-4v8m) · [#175](https://github.com/enthouan/simplelogin-mcp/pull/175))
 
 ## v1.0.5
 
