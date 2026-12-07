@@ -16,10 +16,11 @@ export function registerAliasTools(server: ToolRegistrar, client: SimpleLoginCli
     {
       title: 'List aliases',
       description:
-        "List the user's SimpleLogin email aliases, 20 per page. Use page_id for " +
-        'pagination (starts at 0). Optionally filter to only enabled, only disabled, or ' +
-        'only pinned aliases, and/or search by a free-text query matching the alias email, ' +
-        'note, or name.',
+        'Find SimpleLogin aliases by paging or searching email, note, or name. Optionally filter ' +
+        'for enabled, disabled, or pinned aliases. Start at page_id 0 and increment it for more ' +
+        'results, up to 20 per page. Returns { aliases: [...] }, with an empty array when the ' +
+        'page has no matches. Use a numeric id as alias_id in alias_get, contact_list, ' +
+        'alias_activity_list, or alias mutations.',
       inputSchema: {
         page_id: z
           .number()
@@ -46,8 +47,9 @@ export function registerAliasTools(server: ToolRegistrar, client: SimpleLoginCli
     {
       title: 'Get alias',
       description:
-        'Get full details of a single SimpleLogin alias by its numeric id, including note, ' +
-        'mailboxes, enabled/pinned state, PGP status, and activity counters.',
+        'Fetch one SimpleLogin alias when you already know its numeric alias_id. Returns the ' +
+        'same alias object shape as the entries in alias_list. Use alias_list to find an alias ' +
+        'by email, note, or name.',
       inputSchema: {
         alias_id: z.number().int().describe('Numeric id of the alias to fetch.'),
       },
@@ -88,9 +90,11 @@ export function registerAliasTools(server: ToolRegistrar, client: SimpleLoginCli
     {
       title: 'Create random alias',
       description:
-        'Create a new random SimpleLogin alias with a system-generated address. mode "uuid" ' +
-        'produces a random-string address; "word" produces a word-based one; omit to use the ' +
-        'account default. Optionally attach a note and the website hostname the alias is for.',
+        'Ask SimpleLogin to generate an alias address. Choose mode "uuid" for a random-string ' +
+        'style or "word" for a word-based style, or omit mode to use the account setting. ' +
+        'You can supply a note and website hostname. Use alias_create_custom to choose a ' +
+        'prefix and suffix. Returns an alias object with its email address and numeric id ' +
+        'for follow-up calls such as alias_get.',
       inputSchema: {
         mode: z
           .enum(['uuid', 'word'])
@@ -115,10 +119,11 @@ export function registerAliasTools(server: ToolRegistrar, client: SimpleLoginCli
     {
       title: 'Create custom alias',
       description:
-        'Create a custom SimpleLogin alias with a chosen prefix and suffix. First call ' +
-        'alias_options_get to obtain a valid signed_suffix and confirm can_create is true, ' +
-        'then pass that exact signed_suffix here with the desired alias_prefix and the ' +
-        'mailbox_ids (from mailbox_list) that should receive mail. note and name are optional.',
+        'Create an alias with a chosen alias_prefix and suffix. Pass the exact signed_suffix ' +
+        'from alias_options_get, including for a custom domain, and mailbox_ids from mailbox_list. ' +
+        'Check can_create before submitting. Creation can still fail if the suffix expires or ' +
+        'the address is taken. Returns an alias object with its email address and numeric id ' +
+        'for follow-up calls such as alias_get.',
       inputSchema: {
         alias_prefix: z
           .string()
@@ -159,12 +164,11 @@ export function registerAliasTools(server: ToolRegistrar, client: SimpleLoginCli
     {
       title: 'Update alias',
       description:
-        'Update an existing alias. Provide at least one field to change: note, display name, ' +
-        'the owning mailbox (mailbox_id) or full mailbox set (mailbox_ids), whether PGP is ' +
-        'disabled, and whether the alias is pinned. Only the provided fields change. ' +
-        'mailbox_id and mailbox_ids are mutually exclusive, and a call that changes nothing ' +
-        'is rejected without contacting SimpleLogin. Replacing mailboxes can stop future mail ' +
-        'from landing in removed mailboxes.',
+        'Change the note, display name, mailbox routing, PGP setting, or pinned state of an ' +
+        'alias. Supply at least one field to change. mailbox_id and mailbox_ids are mutually ' +
+        'exclusive, and an empty patch is rejected before contacting SimpleLogin. Replacing ' +
+        'mailboxes can stop future delivery to removed mailboxes. Returns { ok: true } on ' +
+        'success. Use alias_get to read the alias back or alias_set_enabled to enable or disable it.',
       inputSchema: {
         alias_id: z.number().int().describe('Numeric id of the alias to update.'),
         note: z.string().optional().describe('Replace the alias note.'),
@@ -223,10 +227,10 @@ export function registerAliasTools(server: ToolRegistrar, client: SimpleLoginCli
     {
       title: 'Enable/disable alias',
       description:
-        'Set a SimpleLogin alias to a specific enabled state. Pass enabled=true to enable or ' +
-        'enabled=false to disable. A disabled alias silently blocks incoming mail without being ' +
-        'deleted. Idempotent: setting the state it is already in changes nothing. Returns the ' +
-        'resulting enabled state.',
+        'Set enabled=true to enable an alias or enabled=false to disable it. A disabled alias ' +
+        'silently blocks incoming mail. Setting an alias to its current state leaves it as is. ' +
+        'Returns { enabled } with the resulting state. Use alias_update to change metadata, ' +
+        'mailbox routing, PGP, or pinned state.',
       inputSchema: {
         alias_id: z.number().int().describe('Numeric id of the alias to update.'),
         enabled: z
@@ -263,8 +267,10 @@ export function registerAliasTools(server: ToolRegistrar, client: SimpleLoginCli
     {
       title: 'List alias domains',
       description:
-        'List the email domains available for creating aliases on this account, each flagged ' +
-        'is_custom (a user-owned domain) or not (a SimpleLogin public domain).',
+        'List the domain choices for random aliases. Returns a bare array of { domain, is_custom } ' +
+        'entries. Use domain for random_alias_default_domain in settings_update. Use ' +
+        'custom_domain_list for domain IDs and settings, or alias_options_get for the ' +
+        'signed_suffix needed by alias_create_custom.',
       annotations: toolAnnotations('alias_domains_list'),
     },
     () => runTool(() => client.listDomains()),

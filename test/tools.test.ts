@@ -11,7 +11,7 @@ import prettier from 'prettier';
 import { describe, expect, it, vi } from 'vitest';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { SimpleLoginClient } from '../src/client/simplelogin.js';
+import { SimpleLoginClient, type FetchLike } from '../src/client/simplelogin.js';
 import { buildServer } from '../src/server.js';
 import {
   CUSTOM_DOMAIN_TRASH_DEFAULT_LIMIT,
@@ -94,7 +94,7 @@ function stableJson(value: unknown): string {
 }
 
 async function withMcpClient<T>(
-  simpleLoginClient: Record<string, unknown>,
+  simpleLoginClient: SimpleLoginClient | Record<string, unknown>,
   run: (client: Client) => Promise<T>,
   selectedTools?: ReadonlySet<string>,
 ): Promise<T> {
@@ -230,9 +230,14 @@ describe('registered tool surface', () => {
       outputSchema: tool.outputSchema ?? null,
     }));
     const digest = createHash('sha256').update(stableJson(publicContract)).digest('hex');
+    const interfaceOnly = publicContract.map(({ description: _description, ...tool }) => tool);
 
     // Update only after reviewing the complete listTools contract as an intentional public change.
-    expect(digest).toBe('af451ad318f5e7b0aadad1b25ae4af0fc56fcf050b046bca8d14c5dbf7a06eda');
+    expect(digest).toBe('b17b3a351ac1bd209240c8f9bfe27b514bb1365133f64bd66f7298c6e39eb663');
+    // Top-level tool descriptions can evolve independently of the callable interface.
+    expect(createHash('sha256').update(stableJson(interfaceOnly)).digest('hex')).toBe(
+      '4eaac282573d8328fef7abf7db99e3d915c40effe79eafa178cb28448ee77b9f',
+    );
   });
 
   it('renders Docker argument metadata matching the current MCP protocol schemas', async () => {
@@ -318,6 +323,41 @@ describe('registered tool surface', () => {
     });
 
     expect(deleteCalls).toEqual(['alias_delete', 'contact_delete', 'mailbox_delete']);
+  });
+});
+
+describe('account info over MCP', () => {
+  it('returns a redacted tool error when SimpleLogin rejects the configured API key', async () => {
+    const apiKey = 'synthetic-account-key-sentinel';
+    const fetcher = vi
+      .fn<FetchLike>()
+      .mockResolvedValue(Response.json({ error: `Wrong api key (${apiKey})` }, { status: 401 }));
+    const simpleLogin = new SimpleLoginClient({
+      apiUrl: 'https://sl.example.test',
+      apiKey,
+      timeoutMs: 1000,
+      fetch: fetcher,
+    });
+
+    await withMcpClient(simpleLogin, async (client) => {
+      const result = await client.callTool({ name: 'account_get_info', arguments: {} });
+      expect(JSON.stringify(result).includes(apiKey)).toBe(false);
+      expect(result).toEqual({
+        isError: true,
+        content: [
+          {
+            type: 'text',
+            text: 'SimpleLogin API error (HTTP 401) on /api/user_info: Wrong api key ([REDACTED])',
+          },
+        ],
+      });
+    });
+
+    expect(fetcher).toHaveBeenCalledOnce();
+    const [url, request] = fetcher.mock.calls[0]!;
+    expect(String(url)).toBe('https://sl.example.test/api/user_info');
+    expect(request?.method).toBe('GET');
+    expect(new Headers(request?.headers).get('Authentication') === apiKey).toBe(true);
   });
 });
 

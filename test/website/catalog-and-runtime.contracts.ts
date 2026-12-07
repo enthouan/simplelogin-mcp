@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { TOOL_CATALOG, TOOL_NAMES } from '../../src/tools/catalog.js';
+import { TOOL_CATALOG, TOOL_NAMES, loadRegisteredToolMetadata } from '../../src/tools/catalog.js';
 import { CLIENT_SETUPS } from '../../website/src/data/clients.js';
 import { REPOSITORY_URL } from '../../website/src/data/repository.js';
 import {
@@ -12,7 +12,7 @@ import {
 } from './support.js';
 import type { PackageJson } from './support.js';
 
-function decodeHtmlAttribute(value: string): string {
+function decodeHtml(value: string): string {
   return value
     .replace(/&#x([0-9a-f]+);/gi, (_match, code: string) =>
       String.fromCodePoint(Number.parseInt(code, 16)),
@@ -33,7 +33,7 @@ function installCopyPayload(html: string, method: 'docker' | 'http' | 'stdio'): 
   const encoded = /data-code="([^"]*)"/.exec(methodHtml)?.[1];
 
   if (!encoded) throw new Error(`Missing generated copy payload for ${method}`);
-  return decodeHtmlAttribute(encoded);
+  return decodeHtml(encoded);
 }
 
 export function registerCatalogAndRuntimeContracts(): void {
@@ -72,6 +72,21 @@ export function registerCatalogAndRuntimeContracts(): void {
     expect(toolsHtml).toContain('Inputs');
     expect(toolsHtml).toContain('Required');
     expect(toolsHtml).toContain('Optional');
+  });
+
+  it('renders each registered description in its tool card', async () => {
+    const registered = await loadRegisteredToolMetadata();
+    const cards = [
+      ...toolsHtml.matchAll(
+        /data-tool-name="([^"]+)"[^>]*>[\s\S]*?<p class="tool-usage(?: [^"]*)?"[^>]*>\s*<strong[^>]*>[^<]*<\/strong>\s*([^<]+)<\/p>/g,
+      ),
+    ];
+
+    expect(cards.map(([, name]) => name)).toEqual(TOOL_NAMES);
+    for (const [index, name] of TOOL_NAMES.entries()) {
+      const renderedDescription = cards[index]![2]!.trim();
+      expect(decodeHtml(renderedDescription), name).toBe(registered.get(name)?.description);
+    }
   });
 
   it('renders API coverage from the canonical repository document', async () => {

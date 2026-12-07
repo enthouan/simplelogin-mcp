@@ -159,6 +159,9 @@ dashboard and, for self-hosted users, the behavior of that instance remain autho
 
 ### simplelogin-mcp reports `401`, `403`, or “Invalid API key”
 
+An invalid key can produce a SimpleLogin HTTP `401` response. Read the tool's error message for
+the specific cause before changing the key.
+
 - Remove accidental whitespace or quotation marks from the stored value.
 - Confirm the key came from the same instance configured in `SL_API_URL`.
 - Restart the server after changing its environment.
