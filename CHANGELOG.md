@@ -20,6 +20,11 @@ when you recreate the service. [Docker Compose controls](https://simplelogin-mcp
 - Update the HTTP transport dependencies to Hono 4.13.23 and its Node.js adapter 2.1.11.
   ([#166](https://github.com/enthouan/simplelogin-mcp/pull/166))
 
+### Fixed
+
+- Update the `cross-spawn` dependency used by the MCP SDK and test tooling to 7.1.2, which fixes
+  a Windows command-injection vulnerability. ([GitHub advisory](https://github.com/advisories/GHSA-ghv9-86vm-4v8m) · [#175](https://github.com/enthouan/simplelogin-mcp/pull/175))
+
 ## v1.0.5
 
 ### Changed
