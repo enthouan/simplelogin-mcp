@@ -331,14 +331,9 @@ describe('Published image trust policy', () => {
       contents: 'read',
     });
     const jobs = workflow['jobs'] as YamlMapping;
-    expect(Object.keys(jobs).sort()).toEqual([
-      'docker',
-      'docker-hub',
-      'registry',
-      'release-policy',
-    ]);
+    expect(Object.keys(jobs).sort()).toEqual(['docker', 'dockerhub', 'registry', 'release-policy']);
     expect((jobs['release-policy'] as YamlMapping)['permissions']).toEqual({ contents: 'read' });
-    expect((jobs['docker-hub'] as YamlMapping)['permissions']).toEqual({ contents: 'read' });
+    expect((jobs['dockerhub'] as YamlMapping)['permissions']).toEqual({ contents: 'read' });
     expect((jobs['docker'] as YamlMapping)['permissions']).toEqual({
       contents: 'read',
       packages: 'write',

@@ -2,6 +2,11 @@ name: dockerhub
 
 on:
   workflow_call:
+    secrets:
+      DOCKERHUB_USERNAME:
+        required: true
+      DOCKERHUB_TOKEN:
+        required: true
     inputs:
       tag:
         type: string

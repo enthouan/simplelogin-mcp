@@ -212,7 +212,7 @@ jobs:
         if: always()
         run: node .github/scripts/mcp-registry.ts logout
 
-  docker-hub:
+  dockerhub:
     needs: docker
     if: >-
       github.repository == 'enthouan/simplelogin-mcp' &&
@@ -221,6 +221,9 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/dockerhub.yml
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
     with:
       tag: ${{ github.ref_name }}
       revision: ${{ needs.docker.outputs.revision }}

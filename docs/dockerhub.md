@@ -84,9 +84,10 @@ native platform. Metadata and attestation evidence covers both architectures.
 
 All Docker Hub writes share the `dockerhub-publish-${{ github.repository }}` concurrency group.
 GHCR has its own writer group.
-The `registry` and `docker-hub` jobs both depend on `docker`. Read the `release-policy`, `docker`
-and `registry` job conclusions when verifying primary publication. The `docker-hub` job calls `preview` and
-`publish`. A pending approval or failure in `publish` has its own status.
+The `registry` and `dockerhub` jobs both depend on `docker`. Read the `release-policy`, `docker`
+and `registry` job conclusions when verifying primary publication. The reusable jobs appear as
+`dockerhub / preview` and `dockerhub / publish`. A pending approval or failure in `publish`
+has its own status.
 A successful primary publication can proceed to its GitHub Release while
 the maintainer recovers the secondary destination.
 

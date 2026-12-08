@@ -594,6 +594,7 @@ interface Job {
   permissions?: Record<string, string>;
   environment?: string;
   concurrency?: { group: string };
+  secrets?: Record<string, string>;
   with?: Record<string, string>;
   steps?: Step[];
   outputs?: Record<string, string>;
@@ -604,7 +605,13 @@ function workflow(name: string) {
     readFileSync(new URL(`../.github/workflows/${name}.yml`, import.meta.url), 'utf8'),
   ) as {
     name: string;
-    on: Record<string, { inputs?: Record<string, { default?: boolean }> }>;
+    on: Record<
+      string,
+      {
+        inputs?: Record<string, { default?: boolean }>;
+        secrets?: Record<string, { required: boolean }>;
+      }
+    >;
     jobs: Record<string, Job>;
     permissions: Record<string, string>;
     concurrency?: unknown;
@@ -615,7 +622,19 @@ describe('Docker Hub workflow wiring', () => {
   const dockerhub = workflow('dockerhub');
   const preview = dockerhub.jobs['preview']!;
   const writer = dockerhub.jobs['publish']!;
-  const caller = release.jobs['docker-hub']!;
+  const caller = release.jobs['dockerhub']!;
+  it('passes the named secrets to the dockerhub workflow and environment', () => {
+    expect(dockerhub.name).toBe('dockerhub');
+    expect(writer.environment).toBe('dockerhub');
+    expect(dockerhub.on['workflow_call']?.secrets).toEqual({
+      DOCKERHUB_USERNAME: { required: true },
+      DOCKERHUB_TOKEN: { required: true },
+    });
+    expect(caller.secrets).toEqual({
+      DOCKERHUB_USERNAME: '${{ secrets.DOCKERHUB_USERNAME }}',
+      DOCKERHUB_TOKEN: '${{ secrets.DOCKERHUB_TOKEN }}',
+    });
+  });
   it('passes the verified preview tag object to every writer and the historical preview', () => {
     const stepOutput = '${{ steps.preview.outputs.tag-object }}';
     expect(preview.steps?.find((step) => step.id === 'preview')?.run).toBe(
