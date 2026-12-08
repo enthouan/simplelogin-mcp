@@ -195,6 +195,55 @@ function pinConsistencyViolations(
   return violations;
 }
 
+describe('Main container publication workflow', () => {
+  it('builds the commit tag and hands off only the digest and revision from public GHCR promotion', async () => {
+    const source = await readFile(new URL('release.yml', workflowsDirectory), 'utf8');
+    const release = parseDocument(source).toJS() as {
+      jobs: {
+        docker: {
+          steps: {
+            id?: string;
+            if?: string;
+            env?: Record<string, string>;
+            run?: string;
+            with?: Record<string, string>;
+          }[];
+          outputs: Record<string, string>;
+        };
+        dockerhub: { if: string; with: Record<string, string> };
+      };
+    };
+    const { docker, dockerhub } = release.jobs;
+    const meta = docker.steps.find((step) => step.id === 'meta');
+    expect(meta?.with?.['flavor']).toBe('latest=false\n');
+    expect(meta?.with?.['tags']).toContain('type=sha,format=long,enable={{is_default_branch}}');
+    expect(meta?.with?.['tags']).not.toContain('value=latest');
+    expect(meta?.with?.['labels']).toContain('org.opencontainers.image.version=latest');
+    expect(meta?.with?.['annotations']).toContain('org.opencontainers.image.version=latest');
+    expect(meta?.with?.['annotations']).toContain(
+      "format('io.github.actions.run.number={0}', github.run_number)",
+    );
+    const build = docker.steps.findIndex((step) => step.id === 'build');
+    const promotion = docker.steps.findIndex((step) => step.id === 'main-latest');
+    expect(build).toBeGreaterThanOrEqual(0);
+    expect(promotion).toBeGreaterThan(build);
+    expect(docker.steps[promotion]).toMatchObject({
+      if: "github.repository == 'enthouan/simplelogin-mcp' && github.ref == 'refs/heads/main' && github.ref_protected",
+      env: { RELEASE_IMAGE_DIGEST: '${{ steps.build.outputs.digest }}' },
+      run: 'node .github/scripts/dockerhub-main.ts promote',
+    });
+    expect(docker.outputs['main-digest']).toBe('${{ steps.main-latest.outputs.digest }}');
+    expect(docker.outputs['main-revision']).toBe('${{ steps.main-latest.outputs.revision }}');
+    expect(dockerhub.if).toContain("needs.docker.outputs.main-digest != ''");
+    expect(dockerhub.with['digest']).toBe(
+      '${{ needs.docker.outputs.main-digest || needs.docker.outputs.digest }}',
+    );
+    expect(dockerhub.with['revision']).toBe(
+      '${{ needs.docker.outputs.main-revision || needs.docker.outputs.revision }}',
+    );
+  });
+});
+
 describe('GitHub workflow action pinning', () => {
   it('pins every external workflow reference consistently', async () => {
     const workflowFiles = (await readdir(workflowsDirectory, { withFileTypes: true }))

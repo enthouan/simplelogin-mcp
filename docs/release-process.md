@@ -202,7 +202,7 @@ GitHub artifact attestation or Cosign signature. Do not describe the images as s
 
 Expected image tags:
 
-- default-branch pushes: `latest` and `sha-<full-main-sha>`;
+- protected main pushes: `sha-<full-main-sha>` and guarded promotion to `latest`;
 - semver tag pushes: `X.Y.Z`, `X.Y`, and `sha-<full-main-sha>`.
 
 Image writers are serialized across main and release tags, with pending runs queued rather than
@@ -212,6 +212,12 @@ The current actionlint v1.7.12 schema does not yet recognize `queue`; when using
 lint the two writer workflows with `actionlint -ignore '^unexpected key "queue" for "concurrency" section' .github/workflows/{release,dockerhub}.yml`
 and lint the other workflows normally. The workflow contract tests separately require the exact
 queue configuration. Remove this narrow compatibility exception when actionlint supports it.
+
+On a main push, the build writes the commit tag and returns its immutable index digest. Promotion
+requires the live protected main tip and the current workflow run number for that index. An older
+run for the same commit preserves a newer run's published digest. After public GHCR read-back,
+the Docker job passes the verified digest and revision to `dockerhub / latest`. The mirror uses
+the same writer group and rechecks GHCR `latest` before copying.
 
 A stable release first anonymously checks the exact version and Registry
 entry. An existing image must match the release version, source commit, ownership and runtime
@@ -384,13 +390,16 @@ prove that production write path. Record the tag run, version URL and image dige
 
 ## Docker Hub publishing status
 
-Report the tag run's `release-policy`, `docker` and `registry` conclusions separately from the
-Docker Hub `preview` and `publish` jobs. A secondary publication failure turns the overall run red. When
-the primary jobs and read-backs have succeeded, continue the approved GitHub Release and recover
-the Docker Hub publication independently. The GHCR writer releases its lock before Docker Hub approval.
-Use the [Docker Hub retry, approved backfill and overview procedure](dockerhub.md).
-For the 13 original releases through v1.0.2, the manual backfill verifies the pinned digests,
-original per-platform attestations and HTTP health checks. New releases use the full release gate.
+Only a successful main build can update `latest` on Docker Hub. Verify `dockerhub / latest` and
+record both matching public digests and the source revision. The tag run's `dockerhub / preview`
+and `dockerhub / publish` use the exact stable version. These jobs run independently of the
+`registry` job. A Docker Hub failure can turn the overall run red. Once `release-policy`, `docker`
+and `registry` succeed and their read-backs pass, continue the approved GitHub Release and
+recover the Docker Hub copy independently.
+
+The manual recovery workflow and historical backfill write exact versions. For the 13 originals
+through v1.0.2, the backfill verifies pinned digests, original per-platform attestations and
+HTTP health checks. New releases use the full release gate. [Docker Hub publishing runbook](dockerhub.md)
 
 ## GitHub Release
 

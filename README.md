@@ -148,8 +148,11 @@ binds `0.0.0.0` inside the container. Pin `SIMPLELOGIN_MCP_IMAGE_TAG` to a relea
 deployments. See the [Docker Compose guide](https://simplelogin-mcp.com/getting-started/docker/)
 before widening the host bind.
 
-Stable releases for `linux/amd64` and `linux/arm64` are also available on [Docker Hub](https://hub.docker.com/r/enthouan/simplelogin-mcp).
-See the [Docker Hub tag policy, availability checks and verification procedure](docs/dockerhub.md).
+To pull from Docker Hub, replace `ghcr.io/enthouan/simplelogin-mcp` in the image reference with
+`docker.io/enthouan/simplelogin-mcp` and keep the tag. Both registries serve `linux/amd64` and
+`linux/arm64` and share the digest for each exact version they both carry. `latest` follows
+`main` and resolves to the same digest after the mirror succeeds.
+[Docker Hub tags](https://hub.docker.com/r/enthouan/simplelogin-mcp/tags) · [Verification guide](docs/dockerhub.md)
 
 ### Local Docker build
 

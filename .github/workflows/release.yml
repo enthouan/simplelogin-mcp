@@ -1,6 +1,6 @@
 name: release
 
-# Publish GHCR images on main and tags. Stable tags also publish Registry metadata and copy the image to Docker Hub.
+# Publish main builds and exact releases to both registries. Stable tags also publish MCP Registry metadata.
 on:
   push:
     branches: [main]
@@ -39,7 +39,7 @@ jobs:
 
   docker:
     needs: release-policy
-    # Release the GHCR writer lock before Registry publication or Docker Hub approval.
+    # The main Docker Hub mirror uses this same lock for its own copy and read-back.
     concurrency:
       group: release-publishing-${{ github.repository }}
       cancel-in-progress: false
@@ -50,14 +50,17 @@ jobs:
       contents: read
       packages: write
     outputs:
-      digest: ${{ steps.existing.outputs.digest || steps.build.outputs.digest }}
-      revision: ${{ needs.release-policy.outputs.revision || github.sha }}
+      digest: ${{ startsWith(github.ref, 'refs/tags/') && (steps.existing.outputs.digest || steps.build.outputs.digest) || '' }}
+      revision: ${{ needs.release-policy.outputs.revision }}
+      main-digest: ${{ steps.main-latest.outputs.digest }}
+      main-revision: ${{ steps.main-latest.outputs.revision }}
     env:
       RELEASE_COMMIT: ${{ needs.release-policy.outputs.revision || github.sha }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Set up Node
@@ -99,10 +102,10 @@ jobs:
           flavor: |
             latest=false
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
             type=sha,format=long,enable={{is_default_branch}}
             type=semver,pattern={{version}}
           labels: |
+            ${{ github.ref == 'refs/heads/main' && 'org.opencontainers.image.version=latest' || '' }}
             org.opencontainers.image.title=simplelogin-mcp
             org.opencontainers.image.description=Self-hostable MCP server for SimpleLogin email-alias workflows.
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
@@ -112,7 +115,10 @@ jobs:
             io.modelcontextprotocol.server.name=io.github.enthouan/simplelogin-mcp
             io.github.actions.run.url=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           annotations: |
+            ${{ github.ref == 'refs/heads/main' && 'org.opencontainers.image.version=latest' || '' }}
+            ${{ github.ref == 'refs/heads/main' && format('io.github.actions.run.number={0}', github.run_number) || '' }}
             org.opencontainers.image.description=Self-hostable MCP server for SimpleLogin email-alias workflows.
+            org.opencontainers.image.revision=${{ env.RELEASE_COMMIT }}
             io.modelcontextprotocol.server.name=io.github.enthouan/simplelogin-mcp
             io.github.actions.run.url=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         env:
@@ -133,6 +139,13 @@ jobs:
           annotations: ${{ steps.meta.outputs.annotations }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Promote the verified current main index to GHCR latest
+        id: main-latest
+        if: github.repository == 'enthouan/simplelogin-mcp' && github.ref == 'refs/heads/main' && github.ref_protected
+        env:
+          RELEASE_IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+        run: node .github/scripts/dockerhub-main.ts promote
 
       - name: Verify the public release image and trust metadata
         if: startsWith(github.ref, 'refs/tags/')
@@ -216,8 +229,11 @@ jobs:
     needs: docker
     if: >-
       github.repository == 'enthouan/simplelogin-mcp' &&
-      github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') &&
-      !contains(github.ref_name, '-') && !contains(github.ref_name, '+')
+      github.event_name == 'push' &&
+      ((github.ref == 'refs/heads/main' && needs.docker.outputs.main-digest != '' &&
+      needs.docker.outputs.main-revision != '') ||
+      (startsWith(github.ref, 'refs/tags/v') &&
+      !contains(github.ref_name, '-') && !contains(github.ref_name, '+')))
     permissions:
       contents: read
     uses: ./.github/workflows/dockerhub.yml
@@ -225,6 +241,7 @@ jobs:
       DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
       DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
     with:
+      main-latest: ${{ github.ref == 'refs/heads/main' }}
       tag: ${{ github.ref_name }}
-      revision: ${{ needs.docker.outputs.revision }}
-      digest: ${{ needs.docker.outputs.digest }}
+      revision: ${{ needs.docker.outputs.main-revision || needs.docker.outputs.revision }}
+      digest: ${{ needs.docker.outputs.main-digest || needs.docker.outputs.digest }}

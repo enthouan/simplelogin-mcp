@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -9,14 +9,14 @@ import {
   checkHistoryTags,
   historicalImages,
 } from '../.github/scripts/dockerhub-history.js';
+import { mirrorMainLatest } from '../.github/scripts/dockerhub-main.js';
 import {
-  compareVersions,
   copyImage,
-  freshReleases,
   planTag,
   publishTag,
   selectedRelease,
   verifiedPreviewTagObject,
+  verifyRemoteRelease,
 } from '../.github/scripts/dockerhub.js';
 import { type Identity, MissingContent } from '../.github/scripts/dockerhub-registry.js';
 import {
@@ -122,7 +122,7 @@ describe('Docker Hub release identity', () => {
     }
   });
 
-  it('uses fresh remote annotated stable tags on protected main, including releases without a GitHub Release', () => {
+  it('rechecks the previewed remote tag object, commit and ancestry', () => {
     const dir = mkdtempSync(join(tmpdir(), 'dockerhub-tag-test-'));
     const git = (args: string[]) =>
       execFileSync(
@@ -151,34 +151,24 @@ describe('Docker Hub release identity', () => {
       const ref = `refs/tags/v${version}`;
       const tagObject = git(['rev-parse', ref]);
       const preview = { PREVIEW_TAG_OBJECT: tagObject };
-      const releases = () => freshReleases({ ...selected, revision: sha }, tagObject, git);
-      git(['tag', '-a', 'v2.0.0', '-m', 'missing metadata']);
-      writeFileSync(
-        join(dir, 'server.json'),
-        JSON.stringify({
-          ...tagMetadata,
-          version: '1.10.0',
-          packages: [{ ...tagMetadata.packages[0], identifier: `ghcr.io/${repo}:1.10.0` }],
-        }),
-      );
-      writeFileSync(join(dir, 'package.json'), '{"version":"1.10.0"}');
-      git(['add', 'server.json', 'package.json']);
-      git(['commit', '-m', 'newer']);
-      git(['tag', '-a', 'v1.10.0', '-m', 'newer']);
-      git(['tag', '-a', 'v3.0.0', '-m', 'mismatched metadata']);
-      git(['tag', 'v4.0.0']);
+      const check = () => verifyRemoteRelease({ ...selected, revision: sha }, tagObject, git);
+      git(['commit', '--allow-empty', '-m', 'newer']);
       git(['switch', '-c', 'unmerged']);
       git(['commit', '--allow-empty', '-m', 'unmerged']);
-      git(['tag', '-a', 'v5.0.0', '-m', 'other branch']);
-      expect([...releases().keys()].sort()).toEqual(['1.10.0', version]);
+      git(['tag', '-a', 'v2.0.0', '-m', 'other branch']);
+      expect(check).not.toThrow();
       expect(verifiedPreviewTagObject(version, preview, git)).toBe(tagObject);
+      const unmerged = { ...selected, version: '2.0.0', revision: git(['rev-parse', 'HEAD']) };
+      expect(() =>
+        verifyRemoteRelease(unmerged, git(['rev-parse', 'refs/tags/v2.0.0']), git),
+      ).toThrow('merge-base');
       git(['tag', '-f', '-a', 'v' + version, sha, '-m', 'replacement annotation']);
       expect(git(['rev-parse', `${ref}^{commit}`])).toBe(sha);
       expect(git(['rev-parse', ref])).not.toBe(tagObject);
       expect(() => verifiedPreviewTagObject(version, preview, git)).toThrow('differs from preview');
-      expect(releases).toThrow('Selected annotated tag object changed');
+      expect(check).toThrow('Selected annotated tag object changed');
       git(['tag', '-d', 'v' + version]);
-      expect(releases).toThrow('missing or changed');
+      expect(check).toThrow("couldn't find remote ref");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -197,13 +187,7 @@ describe('Docker Hub release identity', () => {
 
 function state(initial: Record<string, Identity> = {}) {
   const tags = new Map(Object.entries(initial));
-  const releases = vi.fn(
-    () =>
-      new Map([
-        [version, revision],
-        [other.version, other.revision],
-      ]),
-  );
+  const checkSource = vi.fn<() => void>();
   const tag = vi.fn((name: string) => Promise.resolve(tags.get(name) ?? null));
   const verify = vi.fn<() => Promise<Record<string, string>>>().mockResolvedValue({});
   const copy = vi.fn((name: string) => {
@@ -212,7 +196,7 @@ function state(initial: Record<string, Identity> = {}) {
   });
   const report = vi.fn<(line: string) => void>();
   const wait = vi.fn<(ms: number) => Promise<void>>().mockResolvedValue(undefined);
-  const deps = { releases, tag, verify };
+  const deps = { checkSource, tag, verify };
   const publish = (name: string) => publishTag(name, selected, deps, copy, report, wait);
   return { tags, deps, copy, publish, report, wait };
 }
@@ -313,113 +297,60 @@ describe('pinned historical originals', () => {
   });
 });
 
-describe('immutable exact tags and stable latest', () => {
-  it('copies missing tags once, confirms each graph, and verifies identical retries without writes', async () => {
+describe('immutable exact tags', () => {
+  it('copies an absent exact tag and verifies a matching retry without touching latest', async () => {
+    const s = state({ latest: other });
+    await s.publish(version);
+    await s.publish(version);
+    expect(s.copy).toHaveBeenCalledExactlyOnceWith(version);
+    expect(s.deps.verify).toHaveBeenCalledTimes(2);
+    expect(s.deps.tag.mock.calls.every(([tag]) => tag === version)).toBe(true);
+    expect(s.tags.get('latest')).toEqual(other);
+  });
+
+  it('rejects latest directly, before reading the source or destination', async () => {
     const s = state();
-    for (const tag of [version, 'latest', version, 'latest']) await s.publish(tag);
-    expect(s.copy.mock.calls).toEqual([[version], ['latest']]);
-    expect(s.deps.verify).toHaveBeenCalledTimes(4);
+    await expect(s.publish('latest')).rejects.toThrow('selected exact');
+    expect(s.deps.checkSource).not.toHaveBeenCalled();
+    expect(s.deps.tag).not.toHaveBeenCalled();
+    expect(s.copy).not.toHaveBeenCalled();
   });
 
-  it('rejects exact or same-version alias conflicts and malformed reads before any write', async () => {
-    for (const tag of [version, 'latest']) {
-      const s = state({ [tag]: { ...selected, digest: other.digest } });
-      await expect(s.publish(tag)).rejects.toThrow('conflict');
-      s.deps.tag.mockRejectedValue(new Error('HTTP 403'));
-      await expect(s.publish(tag)).rejects.toThrow('403');
-      expect(s.copy).not.toHaveBeenCalled();
-    }
+  it('rejects an exact-tag conflict and unreadable registry responses before any write', async () => {
+    const s = state({ [version]: { ...selected, digest: other.digest } });
+    await expect(s.publish(version)).rejects.toThrow('Immutable conflict');
+    s.deps.tag.mockRejectedValue(new Error('HTTP 403'));
+    await expect(s.publish(version)).rejects.toThrow('403');
+    expect(s.copy).not.toHaveBeenCalled();
   });
 
-  it.each([version, 'latest'])(
-    'repairs a confirmed missing descendant on identical %s, but stops on corrupt or unreadable content',
-    async (tag) => {
-      for (const error of [
-        new MissingContent('missing blob'),
-        new Error('digest mismatch'),
-        new Error('HTTP 429'),
-      ]) {
-        const s = state({ [version]: selected, [tag]: selected });
-        s.deps.verify.mockRejectedValueOnce(error);
-        if (error instanceof MissingContent) {
-          await s.publish(tag);
-          expect(s.copy).toHaveBeenCalledExactlyOnceWith(tag);
-          expect(s.deps.verify).toHaveBeenCalledTimes(2);
-        } else {
-          await expect(s.publish(tag)).rejects.toThrow(error.message);
-          expect(s.copy).not.toHaveBeenCalled();
-        }
-      }
-    },
-  );
-
-  it('uses numeric major/minor/patch ordering including arbitrary-length components', () => {
-    const sorted = [
-      '10.0.0',
-      '2.0.0',
-      '1.9.100000000000000000000',
-      '1.9.10',
-      '1.10.0',
-      '1.9.9',
-    ].sort(compareVersions);
-    expect(sorted).toEqual([
-      '1.9.9',
-      '1.9.10',
-      '1.9.100000000000000000000',
-      '1.10.0',
-      '2.0.0',
-      '10.0.0',
-    ]);
-  });
-
-  it.each(['1.9.10', '1.10.0', '2.0.0'])(
-    'preserves absent, stale and current latest owned by newer v%s',
-    async (newer) => {
-      for (const previous of [undefined, other, selected]) {
-        const s = state(previous ? { latest: previous } : {});
-        s.deps.releases.mockReturnValue(
-          new Map([
-            [version, revision],
-            [newer, other.revision],
-          ]),
-        );
-        await s.publish('latest');
+  it('repairs confirmed missing content behind the exact index and fails on corrupt or unreadable content', async () => {
+    for (const error of [
+      new MissingContent('missing blob'),
+      new Error('digest mismatch'),
+      new Error('HTTP 429'),
+    ]) {
+      const s = state({ [version]: selected });
+      s.deps.verify.mockRejectedValueOnce(error);
+      if (error instanceof MissingContent) {
+        await s.publish(version);
+        expect(s.copy).toHaveBeenCalledExactlyOnceWith(version);
+        expect(s.deps.verify).toHaveBeenCalledTimes(2);
+      } else {
+        await expect(s.publish(version)).rejects.toThrow(error.message);
         expect(s.copy).not.toHaveBeenCalled();
-        expect(s.report.mock.calls.flat().join(' ')).toContain('Recover v' + newer);
       }
-    },
-  );
-
-  it('advances a verified older alias and preserves a newer destination even if its remote tag vanished', async () => {
-    const older = state({ latest: other, [other.version]: other, [version]: selected });
-    await older.publish('latest');
-    expect(older.tags.get('latest')).toEqual(selected);
-    const newer = state({ latest: { ...other, version: '2.0.0' } });
-    await newer.publish('latest');
-    expect(newer.copy).not.toHaveBeenCalled();
-    const orphan = state({ latest: other });
-    await expect(orphan.publish('latest')).rejects.toThrow('differs from its exact');
-    expect(orphan.copy).not.toHaveBeenCalled();
+    }
   });
 
-  it('rechecks remote and alias ownership before writes, including after a slow partial-copy check', async () => {
-    const missingExact = state();
-    await expect(missingExact.publish('latest')).rejects.toThrow('Exact Docker Hub tag changed');
-    expect(missingExact.copy).not.toHaveBeenCalled();
-    for (const remote of [new Map<string, string>(), new Map([[version, other.revision]])]) {
-      const s = state();
-      s.deps.releases.mockReturnValueOnce(new Map([[version, revision]])).mockReturnValue(remote);
-      await expect(s.publish(version)).rejects.toThrow('moved');
-      expect(s.copy).not.toHaveBeenCalled();
-    }
+  it('rechecks the selected remote release and destination before a copy', async () => {
     const s = state();
-    s.deps.releases.mockReturnValueOnce(new Map([[version, revision]])).mockReturnValue(
-      new Map([
-        [version, revision],
-        ['2.0.0', other.revision],
-      ]),
-    );
-    await s.publish('latest');
+    s.deps.checkSource
+      .mockImplementationOnce(() => undefined)
+      .mockImplementation(() => {
+        throw new Error('Selected remote tag moved');
+      });
+    await expect(s.publish(version)).rejects.toThrow('moved');
     expect(s.copy).not.toHaveBeenCalled();
     const changed = state();
     changed.deps.tag.mockResolvedValueOnce(null).mockResolvedValueOnce(other);
@@ -457,9 +388,121 @@ describe('immutable exact tags and stable latest', () => {
     await expect(invalid.publish(version)).rejects.toThrow('bad SBOM');
     expect(invalid.copy).toHaveBeenCalledTimes(1);
     const missing = state();
-    missing.deps.releases.mockReturnValue(new Map());
-    await expect(planTag('latest', selected, missing.deps)).rejects.toThrow('missing or changed');
+    missing.deps.checkSource.mockImplementation(() => {
+      throw new Error('Selected remote tag missing');
+    });
+    await expect(planTag(version, selected, missing.deps)).rejects.toThrow('missing');
     expect(missing.deps.tag).not.toHaveBeenCalled();
+  });
+});
+
+describe('Docker Hub main mirror', () => {
+  const main = { ...selected, version: 'latest' };
+  const mainEnv = {
+    ...env,
+    GITHUB_REF: 'refs/heads/main',
+    GITHUB_REF_PROTECTED: 'true',
+    GITHUB_RUN_NUMBER: '104',
+    GITHUB_WORKFLOW_REF: `${repo}/.github/workflows/release.yml@refs/heads/main`,
+  };
+  function mirror(previous: string | null = other.digest) {
+    let hubDigest = previous;
+    const platforms = { amd64: selected.digest, arm64: other.digest };
+    const source = {
+      host: 'ghcr.io' as const,
+      mainIndex: vi.fn().mockResolvedValue({ ...main, runNumber: mainEnv.GITHUB_RUN_NUMBER }),
+      latestDigest: vi.fn().mockResolvedValue(main.digest),
+      verify: vi.fn().mockResolvedValue(platforms),
+    };
+    const hub = {
+      host: 'docker.io' as const,
+      latestDigest: vi.fn(() => Promise.resolve(hubDigest)),
+      verify: vi.fn().mockResolvedValue(platforms),
+    };
+    const write = vi.fn((image: Identity) => {
+      hubDigest = image.digest;
+      return true;
+    });
+    const deps = {
+      git: vi.fn((args: string[]) => (args[0] === 'rev-parse' ? revision : '')),
+      source,
+      hub,
+      confirmPublic: vi.fn().mockResolvedValue(undefined),
+      copy: async (image: Identity, beforeCopy: () => Promise<void>) => {
+        await beforeCopy();
+        return write(image);
+      },
+      report: vi.fn(),
+      wait: vi.fn().mockResolvedValue(undefined),
+    };
+    return { deps, write, platforms, run: () => mirrorMainLatest(mainEnv, deps) };
+  }
+
+  it('catches up from the still-published digest after main advances and verifies a matching retry', async () => {
+    const { deps, run, write } = mirror();
+    await expect(run()).resolves.toEqual(main);
+    await expect(run()).resolves.toEqual(main);
+    expect(deps.git).toHaveBeenCalledWith([
+      'merge-base',
+      '--is-ancestor',
+      revision,
+      'refs/remotes/origin/main',
+    ]);
+    expect(deps.git.mock.calls.every(([args]) => args[0] !== 'ls-remote')).toBe(true);
+    expect(write).toHaveBeenCalledExactlyOnceWith(main);
+    expect(deps.source.verify).toHaveBeenCalledWith(main);
+    expect(deps.hub.verify).toHaveBeenCalledTimes(2);
+    expect(deps.report.mock.calls.flat().join(' ')).toContain(main.digest);
+    expect(deps.report.mock.calls.flat().join(' ')).toContain(revision);
+  });
+
+  it('skips superseded retries before any verification or write', async () => {
+    const { deps, run, write } = mirror();
+    deps.source.latestDigest.mockResolvedValue(other.digest);
+    await expect(run()).resolves.toBeNull();
+    expect(deps.confirmPublic).not.toHaveBeenCalled();
+    expect(deps.source.verify).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
+    expect(deps.report.mock.calls.flat().join(' ')).toContain('Skipped');
+  });
+
+  it('rechecks GHCR latest immediately before the copy', async () => {
+    const { deps, run, write } = mirror();
+    deps.source.latestDigest.mockResolvedValueOnce(main.digest).mockResolvedValue(other.digest);
+    await expect(run()).resolves.toBeNull();
+    expect(deps.source.verify).toHaveBeenCalledWith(main);
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it('fails a read-back if either public alias changed during verification', async () => {
+    for (const registry of ['source', 'hub'] as const) {
+      const { deps, run, write, platforms } = mirror();
+      deps.hub.verify.mockImplementationOnce(() => {
+        deps[registry].latestDigest.mockResolvedValue(other.digest);
+        return Promise.resolve(platforms);
+      });
+      await expect(run()).rejects.toThrow('latest changed during verification');
+      expect(write).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('repairs a partially copied matching index and confirms an uncertain write', async () => {
+    const { deps, run, write } = mirror(main.digest);
+    deps.hub.verify.mockRejectedValueOnce(new MissingContent('missing platform'));
+    write.mockReturnValue(false);
+    await expect(run()).resolves.toEqual(main);
+    expect(write).toHaveBeenCalledExactlyOnceWith(main);
+    expect(deps.report.mock.calls.flat().join(' ')).toContain('Verified an uncertain copy');
+  });
+
+  it('cannot use a manual recovery run or a release digest as a main publisher', async () => {
+    const { deps, run, write } = mirror();
+    await expect(
+      mirrorMainLatest({ ...mainEnv, GITHUB_EVENT_NAME: 'workflow_dispatch' }, deps),
+    ).rejects.toThrow('protected main');
+    deps.source.mainIndex.mockResolvedValue({ ...selected, runNumber: mainEnv.GITHUB_RUN_NUMBER });
+    await expect(run()).rejects.toThrow('does not identify this main commit');
+    expect(write).not.toHaveBeenCalled();
   });
 });
 
@@ -473,7 +516,7 @@ describe('publisher and anonymous smoke isolation', () => {
   };
   it.each(['success', 'login failure', 'copy failure'])(
     'isolates stdin credentials and removes only its private directory on %s',
-    (outcome) => {
+    async (outcome) => {
       let dir = '';
       const run = vi.fn((args: string[], env: NodeJS.ProcessEnv, input?: string) => {
         dir = env['HOME']!;
@@ -493,8 +536,11 @@ describe('publisher and anonymous smoke isolation', () => {
         return args[1] !== 'copy' || outcome !== 'copy failure';
       });
       if (outcome === 'login failure')
-        expect(() => copyImage(selected, version, publisher, run)).toThrow('login failed');
-      else expect(copyImage(selected, version, publisher, run)).toBe(outcome === 'success');
+        await expect(copyImage(selected, version, publisher, run)).rejects.toThrow('login failed');
+      else
+        await expect(copyImage(selected, version, publisher, run)).resolves.toBe(
+          outcome === 'success',
+        );
       expect(existsSync(dir)).toBe(false);
       expect(run.mock.calls[0]?.[0]).toEqual([
         'config',
@@ -514,23 +560,43 @@ describe('publisher and anonymous smoke isolation', () => {
   );
   it.each(['', 'docker.io/enthouan/another-repo'])(
     'reports the required destination before invoking regctl when confirmation is %j',
-    (confirmation) => {
+    async (confirmation) => {
       const run = vi.fn();
       const env = { ...publisher, DOCKERHUB_CONFIRMED_REPOSITORY: confirmation };
-      expect(() => copyImage(selected, version, env, run)).toThrow(
+      await expect(copyImage(selected, version, env, run)).rejects.toThrow(
         `DOCKERHUB_CONFIRMED_REPOSITORY=docker.io/${repo}`,
       );
       expect(run).not.toHaveBeenCalled();
     },
   );
-  it('fails before login when publisher credentials are missing', () => {
+  it('fails before login when publisher credentials are missing', async () => {
     for (const key of ['DOCKERHUB_TOKEN', 'DOCKERHUB_USERNAME']) {
       const run = vi.fn();
-      expect(() => copyImage(selected, version, { ...publisher, [key]: '' }, run)).toThrow(
+      await expect(copyImage(selected, version, { ...publisher, [key]: '' }, run)).rejects.toThrow(
         'Provision DOCKERHUB_USERNAME and DOCKERHUB_TOKEN in the dockerhub environment',
       );
       expect(run).not.toHaveBeenCalled();
     }
+  });
+  it('checks main alias ownership after login and before regctl copies the recursive index', async () => {
+    const run = vi.fn<(args: string[]) => boolean>(() => true);
+    await expect(copyImage(selected, 'latest', publisher, run)).rejects.toThrow(
+      'Invalid copy reference',
+    );
+    const main = { ...selected, version: 'latest' };
+    const beforeCopy = vi.fn(() => {
+      expect(run).toHaveBeenCalledTimes(2);
+      return Promise.resolve();
+    });
+    await expect(copyImage(main, 'latest', publisher, run, beforeCopy)).resolves.toBe(true);
+    expect(beforeCopy).toHaveBeenCalledOnce();
+    expect(run.mock.lastCall?.[0]).toEqual([
+      'image',
+      'copy',
+      '--force-recursive',
+      `ghcr.io/${repo}@${selected.digest}`,
+      `docker.io/${repo}:latest`,
+    ]);
   });
   it('uses an independent helper-free Docker config for public pulls and cleans it on failure', async () => {
     let path = '';
@@ -622,10 +688,13 @@ describe('Docker Hub workflow wiring', () => {
   const dockerhub = workflow('dockerhub');
   const preview = dockerhub.jobs['preview']!;
   const writer = dockerhub.jobs['publish']!;
+  const mirror = dockerhub.jobs['latest']!;
   const caller = release.jobs['dockerhub']!;
   it('passes the named secrets to the dockerhub workflow and environment', () => {
     expect(dockerhub.name).toBe('dockerhub');
+    expect(release.jobs).not.toHaveProperty('docker-hub');
     expect(writer.environment).toBe('dockerhub');
+    expect(mirror.environment).toBe('dockerhub');
     expect(dockerhub.on['workflow_call']?.secrets).toEqual({
       DOCKERHUB_USERNAME: { required: true },
       DOCKERHUB_TOKEN: { required: true },
@@ -653,11 +722,14 @@ describe('Docker Hub workflow wiring', () => {
     expect(caller.uses).toBe('./.github/workflows/dockerhub.yml');
     expect(caller.needs).toBe('docker');
     expect(release.jobs['registry']?.needs).toBe('docker');
-    expect(caller.if).toBe(release.jobs['registry']?.if);
+    expect(caller.if).toContain("needs.docker.outputs.main-digest != ''");
+    expect(caller.if).toContain("needs.docker.outputs.main-revision != ''");
+    expect(caller.if).toContain("startsWith(github.ref, 'refs/tags/v')");
     expect(caller.with).toEqual({
+      'main-latest': "${{ github.ref == 'refs/heads/main' }}",
       tag: '${{ github.ref_name }}',
-      revision: '${{ needs.docker.outputs.revision }}',
-      digest: '${{ needs.docker.outputs.digest }}',
+      revision: '${{ needs.docker.outputs.main-revision || needs.docker.outputs.revision }}',
+      digest: '${{ needs.docker.outputs.main-digest || needs.docker.outputs.digest }}',
     });
     expect(caller.permissions).toEqual({ contents: 'read' });
     expect(dockerhub.permissions).toEqual({ contents: 'read' });
@@ -684,16 +756,40 @@ describe('Docker Hub workflow wiring', () => {
       /build-push-action|mcp-publisher|mcp-registry\.ts publish|docker build /,
     );
   });
+  it('routes only guarded main pushes to the mirror and holds the GHCR lock through read-back', () => {
+    expect(dockerhub.on['workflow_call']?.inputs?.['main-latest']?.default).toBe(false);
+    expect(dockerhub.on['workflow_dispatch']?.inputs?.['main-latest']).toBeUndefined();
+    expect(preview.if).toContain('!inputs.main-latest');
+    expect(mirror.if).toContain('inputs.main-latest');
+    expect(mirror.if).toContain("github.event_name == 'push'");
+    expect(mirror.if).toContain("github.ref == 'refs/heads/main' && github.ref_protected");
+    expect(mirror.if).toContain(
+      "github.workflow_ref == 'enthouan/simplelogin-mcp/.github/workflows/release.yml@refs/heads/main'",
+    );
+    expect(mirror.concurrency).toEqual(release.jobs['docker']?.concurrency);
+    const steps = mirror.steps!;
+    const copy = steps.find((step) => step.id === 'mirror');
+    expect(copy?.run).toBe('node .github/scripts/dockerhub-main.ts mirror');
+    const smoke = steps.find((step) => step.run?.includes('smoke-release-image.ts'));
+    expect(smoke?.if).toBe("steps.mirror.outputs.digest != ''");
+    expect(smoke?.env?.['VERIFIED_DIGEST']).toBe('${{ steps.mirror.outputs.digest }}');
+    expect(steps.indexOf(smoke!)).toBeGreaterThan(steps.indexOf(copy!));
+  });
   it('keeps owner credentials in the writer steps, with trusted checkout, installation and preview first', () => {
     expect(writer.environment).toBe('dockerhub');
     const steps = writer.steps!;
     const privileged = steps.filter((step) => JSON.stringify(step).includes('secrets.'));
     expect(privileged.map((step) => step.run)).toEqual([
       'node .github/scripts/dockerhub.ts exact',
-      'node .github/scripts/dockerhub.ts latest',
       'node .github/scripts/dockerhub-history.ts publish',
     ]);
-    for (const step of privileged) {
+    const mainPrivileged = mirror.steps!.filter((step) =>
+      JSON.stringify(step).includes('secrets.'),
+    );
+    expect(mainPrivileged.map((step) => step.run)).toEqual([
+      'node .github/scripts/dockerhub-main.ts mirror',
+    ]);
+    for (const step of [...privileged, ...mainPrivileged]) {
       expect(step.env).toEqual({
         DOCKERHUB_TEMP: '${{ steps.regctl.outputs.directory }}',
         DOCKERHUB_USERNAME: '${{ secrets.DOCKERHUB_USERNAME }}',
@@ -710,9 +806,13 @@ describe('Docker Hub workflow wiring', () => {
     for (const step of historySteps)
       expect(step.if).toBe("github.event_name == 'workflow_dispatch' && inputs.include_history");
     expect(JSON.stringify(preview)).not.toContain('secrets.');
-    for (const job of [preview, writer]) {
+    for (const job of [preview, writer, mirror]) {
       const checkout = job.steps?.find((step) => step.uses?.startsWith('actions/checkout@'));
-      expect(checkout?.with).toEqual({ 'fetch-depth': 0, 'persist-credentials': false });
+      expect(checkout?.with).toEqual({
+        ref: '${{ github.sha }}',
+        'fetch-depth': 0,
+        'persist-credentials': false,
+      });
     }
     const install = steps.find((step) => step.env?.['REGCTL_VERSION']);
     expect(install?.env).toEqual({
@@ -736,5 +836,7 @@ describe('Docker Hub workflow wiring', () => {
     const cleanup = steps.find((step) => step.run === 'rm -rf -- "$DOCKERHUB_TEMP"');
     expect(cleanup?.if).toContain('always()');
     expect(cleanup?.env?.['DOCKERHUB_TEMP']).toBe('${{ steps.regctl.outputs.directory }}');
+    expect(mirror.steps).toContainEqual(install);
+    expect(mirror.steps?.at(-1)).toEqual(cleanup);
   });
 });
