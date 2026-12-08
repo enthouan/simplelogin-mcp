@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { isLoopbackHost } from './security.js';
 import { TOOL_NAMES, type ToolName } from './tools/catalog.js';
 
-const CONFIG_HINTS: Record<string, string> = {
+const CONFIG_HINTS: Partial<Record<ConfigurationSetting, string>> = {
   TRANSPORT: 'set TRANSPORT to "stdio" for local MCP clients or "http" for the HTTP server.',
   HOST: 'set HOST to a hostname or IP address; omit it to use the loopback default 127.0.0.1.',
   PORT: 'set PORT to an integer from 1 to 65535.',
@@ -49,18 +49,29 @@ const ConfigSchema = z.object({
   SL_REQUEST_TIMEOUT_MS: z.coerce.number().int().min(1).max(2_147_483_647).default(15000),
 });
 
+type ConfigurationSetting = keyof z.infer<typeof ConfigSchema>;
+type ConfigurationReason = 'blank' | 'unknown' | 'missing' | 'invalid';
+
+const REASON_DESCRIPTIONS: Record<ConfigurationReason, string> = {
+  blank: 'empty tool name',
+  unknown: 'unknown tool',
+  missing: 'missing required setting',
+  invalid: 'invalid setting',
+};
+
 interface ConfigurationIssue {
-  setting: string;
-  reason: string;
+  setting: ConfigurationSetting;
+  reason: ConfigurationReason;
   position?: number;
+  message?: string;
 }
 
-/** Diagnostics contain setting names, fixed guidance and one-based list positions only. */
+/** Diagnostics contain public setting names, stable codes, positions and fixed guidance only. */
 export class ConfigurationError extends Error {
   constructor(readonly issues: readonly ConfigurationIssue[]) {
     const details = issues.map(
-      ({ setting, reason, position }) =>
-        `${setting}: ${reason}${position === undefined ? '' : ` at position ${position}`}`,
+      ({ setting, reason, position, message }) =>
+        `${setting}: ${message ?? REASON_DESCRIPTIONS[reason]}${position === undefined ? '' : ` at position ${position}`}`,
     );
     super(`Invalid configuration:\n  - ${details.join('\n  - ')}`);
   }
@@ -89,11 +100,15 @@ export interface AppConfig {
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const parsed = ConfigSchema.safeParse(env);
   if (!parsed.success) {
-    const settings = new Set(parsed.error.issues.map((issue) => issue.path.join('.')));
+    // The flat schema uses public environment variable names as its keys.
+    const settings = new Set(
+      parsed.error.issues.map(({ path }) => path[0] as ConfigurationSetting),
+    );
     throw new ConfigurationError(
       Array.from(settings, (setting) => ({
         setting,
-        reason: CONFIG_HINTS[setting] ?? 'Invalid setting.',
+        reason: env[setting] === undefined ? 'missing' : 'invalid',
+        message: CONFIG_HINTS[setting],
       })),
     );
   }
@@ -116,7 +131,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     throw new ConfigurationError([
       {
         setting: 'MCP_AUTH_TOKEN',
-        reason:
+        reason: 'invalid',
+        message:
           'A non-loopback HTTP bind requires authentication. Set MCP_AUTH_TOKEN, bind HOST to loopback, or use ALLOW_UNAUTHENTICATED_EXPOSURE only behind another access boundary. See SECURITY.md.',
       },
     ]);
@@ -148,9 +164,9 @@ function resolveToolSelection(config: z.infer<typeof ConfigSchema>): ReadonlySet
     for (const [index, element] of raw.split(',').entries()) {
       const name = element.trim();
       if (!name) {
-        errors.push({ setting, reason: 'empty tool name', position: index + 1 });
+        errors.push({ setting, reason: 'blank', position: index + 1 });
       } else if (!knownTools.has(name)) {
-        errors.push({ setting, reason: 'unknown tool', position: index + 1 });
+        errors.push({ setting, reason: 'unknown', position: index + 1 });
       } else {
         names.add(name);
       }

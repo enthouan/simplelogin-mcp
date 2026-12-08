@@ -15,7 +15,12 @@ import { TOOL_NAMES } from '../../src/tools/catalog.js';
 const enabled = 'SIMPLELOGIN_ENABLED_TOOLS';
 const disabled = 'SIMPLELOGIN_DISABLED_TOOLS';
 const inspection = ['alias_list', 'alias_get', 'alias_activity_list'];
-const cases: { settings: Record<string, string>; expected: string[] | string }[] = [
+interface BlankIssue {
+  setting: typeof enabled | typeof disabled;
+  reason: 'blank';
+  position: number;
+}
+const cases: { settings: Record<string, string>; expected: string[] | BlankIssue }[] = [
   { settings: {}, expected: TOOL_NAMES },
   { settings: { [enabled]: inspection.join(',') }, expected: inspection },
   {
@@ -26,10 +31,13 @@ const cases: { settings: Record<string, string>; expected: string[] | string }[]
     settings: { [enabled]: inspection.join(','), [disabled]: 'alias_activity_list' },
     expected: ['alias_list', 'alias_get'],
   },
-  { settings: { [enabled]: '' }, expected: enabled },
-  { settings: { [disabled]: '' }, expected: disabled },
-  { settings: { [enabled]: '   ' }, expected: enabled },
-  { settings: { [disabled]: 'alias_get,,alias_list' }, expected: disabled },
+  { settings: { [enabled]: '' }, expected: { setting: enabled, reason: 'blank', position: 1 } },
+  { settings: { [disabled]: '' }, expected: { setting: disabled, reason: 'blank', position: 1 } },
+  { settings: { [enabled]: '   ' }, expected: { setting: enabled, reason: 'blank', position: 1 } },
+  {
+    settings: { [disabled]: 'alias_get,,alias_list' },
+    expected: { setting: disabled, reason: 'blank', position: 2 },
+  },
 ];
 
 const project = `simplelogin-selection-${randomUUID()}`;
@@ -90,7 +98,7 @@ networks: !reset {}
           'simplelogin-mcp',
         ];
         const env = source === 'process' ? { ...dockerEnv, ...settings } : dockerEnv;
-        if (typeof expected === 'string') {
+        if (!Array.isArray(expected)) {
           const child = spawnSync('docker', args, {
             env,
             encoding: 'utf8',
@@ -105,14 +113,11 @@ networks: !reset {}
           const record = JSON.parse(records[0]!) as {
             event: string;
             level: string;
-            issues: { setting: string }[];
+            issues: unknown;
           };
           assert.equal(record.event, 'configuration_error');
           assert.equal(record.level, 'error');
-          assert.deepEqual(
-            record.issues.map((issue) => issue.setting),
-            [expected],
-          );
+          assert.deepEqual(record.issues, [expected]);
           continue;
         }
         const transport = new StdioClientTransport({ command: 'docker', args, env });

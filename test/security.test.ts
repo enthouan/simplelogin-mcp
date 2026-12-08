@@ -97,7 +97,13 @@ describe('logging redaction', () => {
     const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     try {
       logger.event('error', 'configuration_error', {
-        issues: [{ setting: 'PORT', reason: 'example\nAuthentication: synthetic-secret' }],
+        issues: [
+          {
+            setting: 'PORT',
+            reason: 'invalid',
+            message: 'example\nAuthentication: synthetic-secret',
+          },
+        ],
       });
       expect(stderr.mock.calls).toHaveLength(1);
       const line = String(stderr.mock.calls[0]?.[0]);
@@ -106,7 +112,9 @@ describe('logging redaction', () => {
       expect(JSON.parse(line)).toMatchObject({
         level: 'error',
         event: 'configuration_error',
-        issues: [{ setting: 'PORT', reason: 'example\nAuthentication: [REDACTED]' }],
+        issues: [
+          { setting: 'PORT', reason: 'invalid', message: 'example\nAuthentication: [REDACTED]' },
+        ],
       });
     } finally {
       stderr.mockRestore();

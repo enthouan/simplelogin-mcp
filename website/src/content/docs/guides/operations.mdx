@@ -84,15 +84,27 @@ This example uses `X.Y.Z` for the running version of an HTTP instance exposing t
 `tools: []`. Clients initialize after transport readiness and discover these same names in canonical
 catalog order. Readiness itself makes no request to SimpleLogin.
 
-If configuration validation fails, the process writes one error record and exits before
-readiness. Each entry in `issues` identifies the `setting` and a safe `reason`. List errors
-also identify the one-based `position` of the entry to correct.
+If configuration validation fails, the process writes one JSON line to stderr and exits with a
+nonzero status before `server_ready`. The record includes a UTC RFC 3339 `timestamp`,
+`level: "error"`, `event: "configuration_error"`, and a nonempty `issues` array. Each issue
+names a public environment variable in `setting` and uses one of these stable `reason` codes.
+
+- `blank` means an empty or whitespace-only tool selector entry, including an explicitly empty selector.
+- `unknown` means an unrecognized tool name.
+- `missing` means an absent required setting.
+- `invalid` means another invalid value or combination, such as a non-loopback HTTP bind without authentication or an exposure override.
+
+`position` is the one-based index in the original comma-separated list. Whole-setting errors
+omit it. An optional `message` contains safe guidance for operators and its wording can change.
+For log queries, use `issues[].setting`, `issues[].reason`, and `issues[].position`.
 
 ```text
-{"timestamp":"2026-12-06T09:00:00.000Z","level":"error","event":"configuration_error","issues":[{"setting":"SIMPLELOGIN_DISABLED_TOOLS","reason":"unknown tool","position":2}]}
+{"timestamp":"2026-12-06T09:00:00.000Z","level":"error","event":"configuration_error","issues":[{"setting":"SIMPLELOGIN_ENABLED_TOOLS","reason":"unknown","position":2}]}
 ```
 
-See [Troubleshooting](../troubleshooting/) when one of those boundaries fails.
+An explicitly empty selector fails validation with `blank` at position 1. Valid selectors that
+remove every tool still allow startup and record `server_ready` at `warn`. See
+[Troubleshooting](../troubleshooting/) for help with startup failures.
 
 ## Upgrade the published image
 

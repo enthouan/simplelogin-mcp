@@ -17,12 +17,14 @@ import {
   type Tool,
 } from '@modelcontextprotocol/sdk/types.js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ConfigurationError } from '../src/config.js';
 import { TOOL_NAMES } from '../src/tools/catalog.js';
 import { VERSION } from '../src/version.js';
 
 const host = '127.0.0.1';
 const apiKey = 'selection-test-api-key';
 const authToken = 'selection-test-bearer-token';
+const pastedSecret = 'unrelated-private-value';
 const entrypoint = ['--import', 'tsx', 'src/index.ts'];
 const utcTimestamp: unknown = expect.stringMatching(
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/,
@@ -44,6 +46,46 @@ const alias = {
 
 type Mode = 'stdio' | 'http';
 type Environment = Record<string, string>;
+type ExpectedIssue = Omit<ConfigurationError['issues'][number], 'message'> & { message?: unknown };
+
+let upstream: Server;
+let apiUrl: string;
+const requests: string[] = [];
+
+beforeAll(async () => {
+  upstream = createServer((req, res) => {
+    const route = `${req.method} ${req.url}`;
+    requests.push(route);
+    const fixtures: Record<string, unknown> = {
+      'GET /api/v2/aliases?page_id=0': { aliases: [alias] },
+      'GET /api/aliases/7': alias,
+      'GET /api/stats': { nb_alias: 1, nb_block: 0, nb_forward: 2, nb_reply: 0 },
+      'GET /api/user_info': {
+        name: 'Fixture',
+        email: 'fixture@example.test',
+        is_premium: false,
+        in_trial: false,
+      },
+      'GET /api/aliases/7/activities?page_id=0': { activities: [] },
+    };
+    const denied = route === 'GET /api/aliases/8';
+    res.writeHead(denied ? 403 : route in fixtures ? 200 : 404, {
+      'Content-Type': 'application/json',
+    });
+    res.end(
+      JSON.stringify(denied ? { error: `permission denied for ${apiKey}` } : fixtures[route]),
+    );
+  });
+  apiUrl = `http://${host}:${await listen(upstream)}`;
+});
+
+afterAll(async () => {
+  if (upstream.listening) await upstream[Symbol.asyncDispose]();
+});
+
+beforeEach(() => {
+  requests.length = 0;
+});
 
 async function listen(server: Server): Promise<number> {
   server.listen(0, host);
@@ -77,6 +119,24 @@ async function failedStartup(env: Environment): Promise<string> {
   expect(exit).toEqual([1, null]);
   expect(stdout).toBe('');
   return stderr;
+}
+
+async function expectConfigurationFailure(env: Environment, issues: ExpectedIssue[]) {
+  const stderr = await failedStartup(env);
+  const lines = stderr.split('\n');
+  expect(lines).toHaveLength(2);
+  expect(lines[1]).toBe('');
+  const record = JSON.parse(lines[0]!) as { timestamp: string; issues: unknown[] };
+  expect(record).toEqual({
+    timestamp: utcTimestamp,
+    level: 'error',
+    event: 'configuration_error',
+    issues,
+  });
+  expect(new Date(record.timestamp).toISOString()).toBe(record.timestamp);
+  expect(record.issues.length).toBeGreaterThan(0);
+  for (const secret of [pastedSecret, apiKey, authToken]) expect(stderr).not.toContain(secret);
+  expect(requests).toEqual([]);
 }
 
 async function withServer<T>(
@@ -218,48 +278,16 @@ async function expectExcluded(
 }
 
 describe.each(['stdio', 'http'] as const)('%s tool selection', (mode) => {
-  let upstream: Server;
-  let apiUrl: string;
   let defaults: Tool[];
-  const requests: string[] = [];
 
   beforeAll(async () => {
-    upstream = createServer((req, res) => {
-      const route = `${req.method} ${req.url}`;
-      requests.push(route);
-      const fixtures: Record<string, unknown> = {
-        'GET /api/v2/aliases?page_id=0': { aliases: [alias] },
-        'GET /api/aliases/7': alias,
-        'GET /api/stats': { nb_alias: 1, nb_block: 0, nb_forward: 2, nb_reply: 0 },
-        'GET /api/user_info': {
-          name: 'Fixture',
-          email: 'fixture@example.test',
-          is_premium: false,
-          in_trial: false,
-        },
-        'GET /api/aliases/7/activities?page_id=0': { activities: [] },
-      };
-      const denied = route === 'GET /api/aliases/8';
-      res.writeHead(denied ? 403 : route in fixtures ? 200 : 404, {
-        'Content-Type': 'application/json',
-      });
-      res.end(
-        JSON.stringify(denied ? { error: `permission denied for ${apiKey}` } : fixtures[route]),
-      );
-    });
-    apiUrl = `http://${host}:${await listen(upstream)}`;
+    const before = requests.length;
     defaults = await withClient(
       environment(mode, apiUrl),
       async (client) => (await client.listTools()).tools,
     );
-    expect(requests).toEqual([]);
+    expect(requests).toHaveLength(before);
   }, 15000);
-  afterAll(async () => {
-    if (upstream.listening) await upstream[Symbol.asyncDispose]();
-  });
-  beforeEach(() => {
-    requests.length = 0;
-  });
 
   async function expectSelection(client: Client, names: string[]) {
     const tools = (await client.listTools()).tools;
@@ -397,34 +425,79 @@ describe.each(['stdio', 'http'] as const)('%s tool selection', (mode) => {
     });
   }, 15000);
 
-  const pastedSecret = 'unrelated-private-value';
-  const invalidCases: [
-    string,
-    Environment,
-    { setting: string; reason: unknown; position?: number }[],
-  ][] = [
+  describe.each(['SIMPLELOGIN_ENABLED_TOOLS', 'SIMPLELOGIN_DISABLED_TOOLS'] as const)(
+    '%s',
+    (setting) => {
+      it.each([
+        ['an explicitly empty selector', '', 'blank', 1],
+        ['a whitespace-only selector', '   ', 'blank', 1],
+        ['an empty second entry', 'alias_get,,alias_list', 'blank', 2],
+        ['a whitespace-only second entry', 'alias_get,   ,alias_list', 'blank', 2],
+        ['an unknown second entry', `alias_get,${pastedSecret}`, 'unknown', 2],
+      ] as const)(
+        'emits one safe configuration error for %s',
+        async (_label, value, reason, position) => {
+          await expectConfigurationFailure(environment(mode, apiUrl, { [setting]: value }), [
+            { setting, reason, position },
+          ]);
+        },
+        15000,
+      );
+    },
+  );
+
+  it('reports an omitted SL_API_KEY as missing', async () => {
+    const env = environment(mode, apiUrl);
+    delete env['SL_API_KEY'];
+    await expectConfigurationFailure(env, [
+      {
+        setting: 'SL_API_KEY',
+        reason: 'missing',
+        message: expect.stringContaining('non-empty SimpleLogin API key'),
+      },
+    ]);
+  }, 15000);
+
+  const invalidCases: [string, Environment, ExpectedIssue[]][] = [
     [
-      'blank setting',
-      { SIMPLELOGIN_ENABLED_TOOLS: ' ' },
-      [{ setting: 'SIMPLELOGIN_ENABLED_TOOLS', reason: 'empty tool name', position: 1 }],
+      'an explicitly empty SL_API_KEY',
+      { SL_API_KEY: '' },
+      [
+        {
+          setting: 'SL_API_KEY',
+          reason: 'invalid',
+          message: expect.stringContaining('non-empty SimpleLogin API key'),
+        },
+      ],
     ],
     [
-      'malformed list and pasted secret',
+      'multiple invalid entries across both lists',
       {
-        SIMPLELOGIN_ENABLED_TOOLS: 'alias_get,,alias_list',
-        SIMPLELOGIN_DISABLED_TOOLS: `alias_get,${pastedSecret}`,
+        SIMPLELOGIN_ENABLED_TOOLS: 'alias_get,alias_get,,alias_list',
+        SIMPLELOGIN_DISABLED_TOOLS: `${pastedSecret}, ,${apiKey}`,
       },
       [
-        { setting: 'SIMPLELOGIN_ENABLED_TOOLS', reason: 'empty tool name', position: 2 },
-        { setting: 'SIMPLELOGIN_DISABLED_TOOLS', reason: 'unknown tool', position: 2 },
+        { setting: 'SIMPLELOGIN_ENABLED_TOOLS', reason: 'blank', position: 3 },
+        { setting: 'SIMPLELOGIN_DISABLED_TOOLS', reason: 'unknown', position: 1 },
+        { setting: 'SIMPLELOGIN_DISABLED_TOOLS', reason: 'blank', position: 2 },
+        { setting: 'SIMPLELOGIN_DISABLED_TOOLS', reason: 'unknown', position: 3 },
       ],
+    ],
+    [
+      'an unrecognized exclusion outside the enabled set',
+      { ...enabled, SIMPLELOGIN_DISABLED_TOOLS: `alias_get,${pastedSecret}` },
+      [{ setting: 'SIMPLELOGIN_DISABLED_TOOLS', reason: 'unknown', position: 2 }],
     ],
     [
       'invalid schema settings',
       { PORT: pastedSecret, SL_API_URL: pastedSecret },
       [
-        { setting: 'PORT', reason: expect.stringContaining('integer') },
-        { setting: 'SL_API_URL', reason: expect.stringContaining('http(s) URL') },
+        { setting: 'PORT', reason: 'invalid', message: expect.stringContaining('integer') },
+        {
+          setting: 'SL_API_URL',
+          reason: 'invalid',
+          message: expect.stringContaining('http(s) URL'),
+        },
       ],
     ],
   ];
@@ -442,7 +515,13 @@ describe.each(['stdio', 'http'] as const)('%s tool selection', (mode) => {
     invalidCases.push([
       'unauthenticated exposure',
       { HOST: pastedSecret, MCP_AUTH_TOKEN: '' },
-      [{ setting: 'MCP_AUTH_TOKEN', reason: expect.stringContaining('non-loopback HTTP') }],
+      [
+        {
+          setting: 'MCP_AUTH_TOKEN',
+          reason: 'invalid',
+          message: expect.stringContaining('non-loopback HTTP'),
+        },
+      ],
     ]);
   }
   if (mode === 'stdio') {
@@ -453,7 +532,7 @@ describe.each(['stdio', 'http'] as const)('%s tool selection', (mode) => {
       { SIMPLELOGIN_DISABLED_TOOLS: ','.repeat(count - 1) },
       Array.from({ length: count }, (_, index) => ({
         setting: 'SIMPLELOGIN_DISABLED_TOOLS',
-        reason: 'empty tool name',
+        reason: 'blank',
         position: index + 1,
       })),
     ]);
@@ -461,23 +540,18 @@ describe.each(['stdio', 'http'] as const)('%s tool selection', (mode) => {
   it.each(invalidCases)(
     'emits one safe configuration error for %s',
     async (_label, settings, issues) => {
-      const env = { ...environment(mode, apiUrl), ...settings };
-      const stderr = await failedStartup(env);
-      const lines = stderr.split('\n');
-      expect(lines).toHaveLength(2);
-      expect(lines[1]).toBe('');
-      expect(JSON.parse(lines[0]!)).toEqual({
-        event: 'configuration_error',
-        level: 'error',
-        timestamp: utcTimestamp,
-        issues,
-      });
-      for (const secret of [pastedSecret, apiKey, authToken]) expect(stderr).not.toContain(secret);
-      expect(requests).toEqual([]);
+      await expectConfigurationFailure(environment(mode, apiUrl, settings), issues);
     },
     15000,
   );
 });
+
+it('rejects invalid TRANSPORT before choosing a transport', async () => {
+  await expectConfigurationFailure(
+    { TRANSPORT: pastedSecret, SL_API_KEY: apiKey, SL_API_URL: apiUrl, MCP_AUTH_TOKEN: authToken },
+    [{ setting: 'TRANSPORT', reason: 'invalid', message: expect.stringContaining('stdio') }],
+  );
+}, 15000);
 
 it('keeps bearer and Origin checks on the restricted HTTP endpoint', async () => {
   await withServer(

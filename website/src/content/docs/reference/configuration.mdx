@@ -8,6 +8,7 @@ import { Aside, Steps } from '@astrojs/starlight/components';
 `simplelogin-mcp` reads configuration from the process environment and validates the application
 settings at startup. A direct Node.js run does **not** load `.env` automatically; Docker Compose
 reads `.env` for interpolation and passes only the documented variables into the container.
+See [Startup events](../../guides/operations/#startup-events) for the JSON emitted on validation failure.
 
 <Aside type="caution" title="Keep configuration files private">
   `SL_API_KEY` grants full control of the SimpleLogin account. `MCP_AUTH_TOKEN` grants access to
