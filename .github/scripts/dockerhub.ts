@@ -1,5 +1,5 @@
-// All writes flow through the serialized Docker Hub publish job. Recovery executes code from main.
-import assert, { AssertionError } from 'node:assert/strict';
+// Exact tags are written by the serialized Docker Hub publish job. Recovery executes code from main.
+import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { appendFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -18,8 +18,8 @@ import {
   type Identity,
   MissingContent,
   PublicRegistry,
+  confirmTag,
   requirePublicHub,
-  retryRead,
 } from './dockerhub-registry.ts';
 
 const source = `ghcr.io/${repository}`;
@@ -94,15 +94,6 @@ export function selectedRelease(env: NodeJS.ProcessEnv, run: Git): Identity {
   return { version, revision, digest };
 }
 
-export function compareVersions(a: string, b: string): number {
-  assert(versionPattern.test(a) && versionPattern.test(b), 'Invalid stable version');
-  const right = b.split('.').map(BigInt);
-  for (const [i, value] of a.split('.').map(BigInt).entries()) {
-    if (value !== right[i]) return value > right[i]! ? 1 : -1;
-  }
-  return 0;
-}
-
 export function verifiedPreviewTagObject(
   version: string,
   env: NodeJS.ProcessEnv,
@@ -118,128 +109,60 @@ export function verifiedPreviewTagObject(
   return expected;
 }
 
-// Fetch one snapshot, including deletions, into a private ref namespace. A newer eligible tag
-// reserves latest even while its GHCR publication or GitHub Release creation is still pending.
-export function freshReleases(
-  selected: Identity,
-  tagObject: string,
-  run: Git,
-): Map<string, string> {
+// Fetch both refs together so the write is tied to the previewed annotated tag on main.
+export function verifyRemoteRelease(selected: Identity, tagObject: string, run: Git): void {
+  const tag = `v${selected.version}`;
+  const remoteTag = `refs/dockerhub/tags/${tag}`;
   run([
     'fetch',
     '--atomic',
-    '--prune',
     '--no-tags',
     'origin',
     '+refs/heads/main:refs/remotes/origin/main',
-    '+refs/tags/v*:refs/dockerhub/tags/v*',
+    `+refs/tags/${tag}:${remoteTag}`,
   ]);
-  const refs = run([
-    'for-each-ref',
-    '--merged=refs/remotes/origin/main',
-    '--format=%(refname:strip=3) %(objecttype) %(*objecttype) %(*objectname)',
-    'refs/dockerhub/tags/',
-  ]);
-  const releases = new Map<string, string>();
-  for (const line of refs.split('\n')) {
-    const [tag, type, peeledType, revision] = line.split(' ');
-    if (!tag?.startsWith('v') || !versionPattern.test(tag.slice(1)) || type !== 'tag') continue;
-    if (peeledType !== 'commit' || !revision) continue;
-    const version = tag.slice(1);
-    // Only a newer candidate needs its metadata checked to reserve latest. Old releases
-    // can predate server.json. Read historical files as data, never execute their scripts.
-    if (compareVersions(version, selected.version) > 0) {
-      if (
-        run(['ls-tree', '--name-only', revision, 'server.json', 'package.json']) !==
-        'package.json\nserver.json'
-      )
-        continue;
-      try {
-        releaseMetadata(version, revision, run);
-      } catch (error) {
-        if (error instanceof AssertionError || error instanceof SyntaxError) continue;
-        throw error;
-      }
-    }
-    releases.set(version, revision);
-  }
-  assert(
-    releases.get(selected.version) === selected.revision,
-    'Selected remote release tag is missing or changed',
-  );
+  assert.equal(run(['rev-parse', remoteTag]), tagObject, 'Selected annotated tag object changed');
+  assert.equal(run(['cat-file', '-t', remoteTag]), 'tag', 'Selected ref must be annotated');
   assert.equal(
-    run(['rev-parse', `refs/dockerhub/tags/v${selected.version}`]),
-    tagObject,
-    'Selected annotated tag object changed',
+    run(['rev-parse', `${remoteTag}^{commit}`]),
+    selected.revision,
+    'Selected remote release commit changed',
   );
-  return releases;
+  run(['merge-base', '--is-ancestor', selected.revision, 'refs/remotes/origin/main']);
 }
 
 interface Dependencies {
-  releases: () => Map<string, string>;
+  checkSource: () => void | Promise<void>;
   tag: (tag: string) => Promise<Identity | null>;
-  verify: () => Promise<Record<string, string>>;
+  verify: () => Promise<unknown>;
 }
 interface Plan {
-  action: 'copy' | 'repair' | 'verified' | 'preserve';
+  action: 'copy' | 'repair' | 'verified';
   previous: Identity | null;
   detail: string;
 }
 
 export async function planTag(tag: string, selected: Identity, deps: Dependencies): Promise<Plan> {
-  assert(tag === selected.version || tag === 'latest', 'Unexpected Docker Hub tag');
-  const releases = deps.releases();
   assert(
-    releases.get(selected.version) === selected.revision,
-    'Selected remote release tag is missing or changed',
+    versionPattern.test(tag) && tag === selected.version,
+    'Expected the selected exact Docker Hub tag',
   );
+  await deps.checkSource();
   const previous = await deps.tag(tag);
-  if (tag === 'latest') {
-    const newest = [...releases.keys()].sort(compareVersions).at(-1)!;
-    if (compareVersions(newest, selected.version) > 0)
-      return {
-        action: 'preserve',
-        previous,
-        detail: `latest belongs to v${newest}. Recover v${newest} to repair it.`,
-      };
-    if (previous && compareVersions(previous.version, selected.version) > 0)
-      return {
-        action: 'preserve',
-        previous,
-        detail: `latest already identifies newer v${previous.version}.`,
-      };
-  }
   if (previous === null) return { action: 'copy', previous, detail: 'tag is absent' };
-  if (previous.digest === selected.digest) {
-    assert.deepEqual(previous, selected, 'Tag identity mismatch');
-    try {
-      await deps.verify();
-      return { action: 'verified', previous, detail: 'complete graph verified' };
-    } catch (error) {
-      if (!(error instanceof MissingContent)) throw error;
-      return { action: 'repair', previous, detail: error.message };
-    }
+  assert.equal(previous.digest, selected.digest, `Immutable conflict at ${destination}:${tag}`);
+  assert.deepEqual(previous, selected, 'Tag identity mismatch');
+  try {
+    await deps.verify();
+    return { action: 'verified', previous, detail: 'complete graph verified' };
+  } catch (error) {
+    if (!(error instanceof MissingContent)) throw error;
+    return { action: 'repair', previous, detail: error.message };
   }
-  assert(
-    tag === 'latest' && previous.version !== selected.version,
-    `Immutable conflict at ${destination}:${tag}`,
-  );
-  assert(
-    releases.get(previous.version) === previous.revision,
-    'Existing latest has conflicting release identity',
-  );
-  assert.deepEqual(
-    await deps.tag(previous.version),
-    previous,
-    'Existing latest differs from its exact Docker Hub tag',
-  );
-  return { action: 'copy', previous, detail: `advance from v${previous.version}` };
 }
 
-type Copy = (tag: string) => boolean;
+type Copy = (tag: string) => boolean | Promise<boolean>;
 
-// A failed client response can follow a successful write. Read back, never submit a second
-// write here. An unchanged old alias may be briefly visible after a successful update.
 export async function publishTag(
   tag: string,
   selected: Identity,
@@ -252,48 +175,26 @@ export async function publishTag(
   report(
     `${destination}:${tag} — ${plan.action} (${plan.detail}). Prior digest: ${plan.previous?.digest ?? 'absent'}.`,
   );
-  if (plan.action === 'preserve' || plan.action === 'verified') return;
-  // A partial graph check may have taken time. Recheck ownership and the observed alias
+  if (plan.action === 'verified') return;
+  // A partial graph check may have taken time. Recheck the source and the observed tag
   // immediately before writing, while this job holds the Docker Hub concurrency lock.
-  const fresh = deps.releases();
-  assert(
-    fresh.get(selected.version) === selected.revision,
-    'Selected remote tag moved before write',
-  );
-  if (tag === 'latest' && [...fresh.keys()].some((v) => compareVersions(v, selected.version) > 0)) {
-    const newest = [...fresh.keys()].sort(compareVersions).at(-1)!;
-    report(`Preserved latest. Recover v${newest} for that alias.`);
-    return;
-  }
-  if (tag === 'latest') {
-    assert.deepEqual(
-      await deps.tag(selected.version),
-      selected,
-      'Exact Docker Hub tag changed before latest publication',
-    );
-  }
+  await deps.checkSource();
   assert.deepEqual(
     await deps.tag(tag),
     plan.previous,
     'Destination changed before write. Inspect the destination and retry the Docker Hub copy.',
   );
-  const confirmedResponse = copy(tag);
-  await retryRead(
-    async () => {
+  const confirmedResponse = await copy(tag);
+  await confirmTag(tag, selected.digest, plan.previous?.digest ?? null, {
+    read: async () => {
       const observed = await deps.tag(tag);
-      if (
-        !observed ||
-        (observed.digest !== selected.digest && observed.digest === plan.previous?.digest)
-      )
-        throw new MissingContent(
-          `Write unconfirmed for ${tag}. Inspect the destination and retry the Docker Hub copy.`,
-        );
-      assert.deepEqual(observed, selected, `Conflicting read-back for ${tag}`);
-      await deps.verify();
+      if (observed?.digest === selected.digest)
+        assert.deepEqual(observed, selected, `Conflicting read-back for ${tag}`);
+      return observed?.digest ?? null;
     },
-    true,
+    verify: deps.verify,
     wait,
-  );
+  });
   report(
     `${tag} ${confirmedResponse ? 'copied' : 'verified after an uncertain copy response'} at ${selected.digest}; all referenced content verified anonymously.`,
   );
@@ -310,17 +211,18 @@ const regctl: Regctl = (args, env, input) => {
   return !result.error && result.status === 0;
 };
 
-export function copyImage(
+export async function copyImage(
   selected: Identity,
   tag: string,
   env: NodeJS.ProcessEnv,
   run: Regctl = regctl,
-): boolean {
+  beforeCopy?: () => Promise<void>,
+): Promise<boolean> {
   assert(
     digestPattern.test(selected.digest) &&
       revisionPattern.test(selected.revision) &&
-      versionPattern.test(selected.version) &&
-      (tag === selected.version || tag === 'latest'),
+      (versionPattern.test(tag) || tag === 'latest') &&
+      tag === selected.version,
     'Invalid copy reference',
   );
   assert(
@@ -350,6 +252,7 @@ export function copyImage(
       run(['registry', 'login', 'docker.io', '--user', user, '--pass-stdin'], isolated, token),
       'Docker Hub publisher login failed',
     );
+    await beforeCopy?.();
     return run(
       [
         'image',
@@ -371,12 +274,20 @@ export function summary(line: string) {
     appendFileSync(process.env['GITHUB_STEP_SUMMARY'], `${line}\n\n`);
 }
 
+export async function reportGraph(
+  registry: Pick<PublicRegistry, 'host' | 'verify'>,
+  selected: Identity,
+  report = summary,
+) {
+  const platforms = await registry.verify(selected);
+  report(
+    `${registry.host}/${repository}@${selected.digest}: linux/amd64 ${platforms['amd64']}, linux/arm64 ${platforms['arm64']}. Configs, layers, max provenance and SPDX subjects verified.`,
+  );
+}
+
 async function main() {
   const mode = process.argv[2];
-  assert(
-    mode === 'preview' || mode === 'exact' || mode === 'latest',
-    'Invalid Docker Hub operation',
-  );
+  assert(mode === 'preview' || mode === 'exact', 'Invalid exact-version Docker Hub operation');
   const selected = selectedRelease(process.env, git);
   const tagObject =
     mode === 'preview'
@@ -384,49 +295,38 @@ async function main() {
       : verifiedPreviewTagObject(selected.version, process.env, git);
   const hub = new PublicRegistry('docker.io');
   const ghcr = new PublicRegistry('ghcr.io');
-  const reportGraph = async (registry: PublicRegistry) => {
-    const platforms = await registry.verify(selected);
-    summary(
-      `${registry.host}/${repository}@${selected.digest}: linux/amd64 ${platforms['amd64']}, linux/arm64 ${platforms['arm64']}. Configs, layers, max provenance and SPDX subjects verified.`,
-    );
-    return platforms;
-  };
   const deps: Dependencies = {
-    releases: () => freshReleases(selected, tagObject, git),
+    checkSource: async () => {
+      verifyRemoteRelease(selected, tagObject, git);
+      assert.deepEqual(
+        await ghcr.tag(selected.version),
+        selected,
+        'Selected digest differs from the public GHCR release tag',
+      );
+    },
     tag: (tag) => hub.tag(tag),
-    verify: () => reportGraph(hub),
+    verify: () => reportGraph(hub, selected),
   };
   summary(
     `v${selected.version} at ${selected.revision}. Workflow ${process.env['GITHUB_WORKFLOW_REF']} (implementation ${git(['rev-parse', 'HEAD'])}); run ${process.env['GITHUB_RUN_ID']}, attempt ${process.env['GITHUB_RUN_ATTEMPT']}. Working directory: ${process.cwd()}.`,
   );
-  if (mode === 'preview') {
-    deps.releases();
-    if (process.env['GITHUB_EVENT_NAME'] === 'workflow_dispatch')
-      assert.deepEqual(
-        await ghcr.tag(selected.version),
-        selected,
-        'Approved digest differs from the public GHCR release tag',
-      );
-    await reportGraph(ghcr);
-    summary(
-      `Copy source ${source}@${selected.digest}. Only ${destination}:${selected.version} and eligible latest can change. Read back raw digests and the entire anonymous graph, then verify native offline discovery.`,
-    );
-  }
   await requirePublicHub();
   if (mode === 'preview') {
-    for (const tag of [selected.version, 'latest']) {
-      const plan = await planTag(tag, selected, deps);
-      summary(
-        `${destination}:${tag} — ${plan.action}: ${plan.detail}. Current digest: ${plan.previous?.digest ?? 'absent'}.`,
-      );
-    }
+    const plan = await planTag(selected.version, selected, deps);
+    await reportGraph(ghcr, selected);
+    summary(
+      `Copy source ${source}@${selected.digest}. Verify the exact tag and the entire anonymous graph, then verify native offline discovery.`,
+    );
+    summary(
+      `${destination}:${selected.version} — ${plan.action}: ${plan.detail}. Current digest: ${plan.previous?.digest ?? 'absent'}.`,
+    );
     const output = process.env['GITHUB_OUTPUT'];
     assert(output, 'Missing preview step output file');
     appendFileSync(output, `tag-object=${tagObject}\n`);
     summary(`Previewed annotated tag object: ${tagObject}.`);
   } else {
     await publishTag(
-      mode === 'exact' ? selected.version : 'latest',
+      selected.version,
       selected,
       deps,
       (tag) => copyImage(selected, tag, process.env),

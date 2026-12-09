@@ -6,7 +6,7 @@ description: Release workflow for enthouan/simplelogin-mcp. Use when preparing, 
 # simplelogin-mcp Release
 
 Use this skill to release `enthouan/simplelogin-mcp` without skipping protected-branch, version,
-tag, GitHub Release, GHCR, or roadmap housekeeping steps.
+tag, GitHub Release, container publication, or roadmap housekeeping steps.
 
 ## Release Rules
 
@@ -20,9 +20,9 @@ tag, GitHub Release, GHCR, or roadmap housekeeping steps.
 - Stable release tags also publish the committed `server.json` to the official MCP Registry after
   Docker succeeds. This normal automated publication is covered by the same release approval.
   The Registry job uses GitHub Actions OIDC; do not start a device login or add a publishing secret.
-- Publishing a stable release to Docker Hub requires separate approval. Confirm namespace ownership and
-  environment setup, review the actual digest, ref and alias plan, and obtain approval for the
-  concrete copy before releasing publisher credentials. Overview publication and historical
+- The `dockerhub` environment requires review for main mirrors and exact releases. Confirm namespace
+  ownership and environment setup, then review the digest, ref and intended tag before approving the
+  job that receives the publisher credentials. Overview publication and historical
   backfills each require explicit approval. Follow [the Docker Hub publishing runbook](../../../docs/dockerhub.md).
 - Use branch names like `release-v0.3.0`; the branch name intentionally includes `v` to match
   the tag and PR title.
@@ -206,6 +206,10 @@ git show origin/main:CHANGELOG.md | sed -n '1,40p'
 git tag --list "vX.Y.Z"
 ```
 
+Verify the exact commit you will tag contains the named `dockerhub` secret mapping and the exact-only
+stable workflow. Inspect both publishing workflows at that commit. When adopting the main mirror,
+complete the [Docker Hub cutover](../../../docs/dockerhub.md#cutover-from-stable-latest) first.
+
 Create and push the tag:
 
 ```bash
@@ -213,24 +217,27 @@ git tag -a vX.Y.Z origin/main -m "vX.Y.Z"
 git push origin vX.Y.Z
 ```
 
-Watch release workflows for both the merged `main` push and the tag push. The
-main workflow publishes `latest` and `sha-<full-main-sha>`; the tag workflow
-publishes `X.Y.Z`, moving minor `X.Y`, and `sha-<full-main-sha>`.
+Watch release workflows for both the merged `main` push and the tag push. The main workflow
+publishes `sha-<full-main-sha>` to GHCR and promotes the current verified build to `latest` on
+both registries. The tag workflow publishes `X.Y.Z`, moving minor `X.Y` and
+`sha-<full-main-sha>` on GHCR and the exact `X.Y.Z` on Docker Hub.
 
 ```bash
 gh run list --repo enthouan/simplelogin-mcp --limit 10 \
   --json databaseId,name,headBranch,headSha,status,conclusion,event,createdAt,url
-gh run watch <main-release-run-id> --repo enthouan/simplelogin-mcp --exit-status
+gh run view <main-release-run-id> --repo enthouan/simplelogin-mcp --json jobs \
+  --jq '.jobs[] | {name,status,conclusion,url}'
 gh run view <tag-release-run-id> --repo enthouan/simplelogin-mcp --json jobs \
   --jq '.jobs[] | {name,status,conclusion,url}'
 ```
 
-Report the tag run's primary jobs and the Docker Hub `preview` and `publish` jobs separately. When only the
-secondary job fails or waits for approval, continue after the primary jobs and read-backs pass.
-Retry the Docker Hub `publish` job by `databaseId` or dispatch `dockerhub.yml` on protected `main` with the
-selected tag, commit and verified digest as described in [Docker Hub recovery](../../../docs/dockerhub.md#retry-an-interrupted-copy).
-Check the matching index, both platform digests, original attestations, native offline discovery
-and stable `latest` decision. Record each authorized copy and its verification in the release record.
+Report the main run's `dockerhub / latest` alongside the promoted digest and revision, and the tag
+run's `dockerhub / preview` and `dockerhub / publish` alongside the exact tag digest. When Docker
+Hub fails or waits for approval, continue the primary release after its jobs and read-backs pass.
+Retry the main mirror while GHCR `latest` still serves its source digest. For an exact release,
+retry `dockerhub / publish` by job ID or dispatch `dockerhub.yml` on protected `main` with the
+selected tag, commit and verified digest. Record each authorized copy, its public index and platform
+digests, original attestations and native offline discovery. [Docker Hub recovery](../../../docs/dockerhub.md#retry-an-interrupted-copy)
 Closed issue #153 documents the original backfill, verified retry and public overview.
 [Backfill evidence](https://github.com/enthouan/simplelogin-mcp/issues/153#issuecomment-7149641781)
 The manual `include_history` option is scoped to the 13 pinned originals through v1.0.2 and
@@ -324,10 +331,12 @@ verify_image_trust ghcr.io/enthouan/simplelogin-mcp:X.Y
 verify_image_trust ghcr.io/enthouan/simplelogin-mcp:sha-<full-main-sha>
 ```
 
-Run all four checks after the main and tag Docker jobs succeed. `latest` verifies the main publication;
-`X.Y.Z` and `X.Y` verify the tag publication; and the immutable `sha-<full-main-sha>` tag ties the
+Run all four checks after the main and tag Docker jobs succeed. `latest` verifies the main publication.
+`X.Y.Z` and `X.Y` verify the tag publication. The `sha-<full-main-sha>` tag ties the
 evidence to the source commit. Record every resolved index and platform digest. Do not create the
 GitHub Release if any platform is missing max provenance or its native SPDX SBOM.
+After the Docker Hub jobs succeed, compare anonymous public index digests for `latest` and for
+the exact release in both registries. [Public digest comparison](../../../docs/dockerhub.md#what-a-main-push-publishes)
 
 Create the GitHub Release after the primary tag jobs, GHCR image checks and exact Registry read-back pass.
 Use the exact tag as the title. Follow the [GitHub Release procedure](../../../docs/release-process.md#github-release)

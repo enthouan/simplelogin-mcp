@@ -4,6 +4,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { promoteMainLatest } from '../.github/scripts/dockerhub-main.js';
+import type { MainIndex } from '../.github/scripts/dockerhub-registry.js';
 import {
   type Manifest,
   lookupImage,
@@ -21,6 +23,115 @@ const digest = `sha256:${'a'.repeat(64)}`;
 const otherDigest = `sha256:${'b'.repeat(64)}`;
 const revision = 'c'.repeat(40);
 const officialKey = 'io.modelcontextprotocol.registry/official';
+
+describe('GHCR main promotion', () => {
+  const previousRevision = 'd'.repeat(40);
+  const mainRef = 'refs/heads/main';
+  const currentTip = `${revision}\t${mainRef}`;
+  const changedTip = `${previousRevision}\t${mainRef}`;
+  const selected = { version: 'latest' as const, revision, digest };
+  const runNumber = '104';
+  const env = {
+    GITHUB_ACTIONS: 'true',
+    GITHUB_REPOSITORY: 'enthouan/simplelogin-mcp',
+    GITHUB_EVENT_NAME: 'push',
+    GITHUB_REF: mainRef,
+    GITHUB_REF_PROTECTED: 'true',
+    GITHUB_WORKFLOW_REF: `enthouan/simplelogin-mcp/.github/workflows/release.yml@${mainRef}`,
+    GITHUB_SHA: revision,
+    GITHUB_RUN_NUMBER: runNumber,
+    RELEASE_COMMIT: revision,
+    RELEASE_IMAGE_DIGEST: digest,
+  };
+  function publication(
+    previous: MainIndex | null = {
+      version: 'latest',
+      revision: previousRevision,
+      digest: otherDigest,
+      runNumber: undefined,
+    },
+  ) {
+    const head = vi.fn(() => currentTip);
+    let published = previous?.digest ?? null;
+    const deps = {
+      git: vi.fn((args: string[]) => {
+        if (args[0] === 'rev-parse') return revision;
+        return args[0] === 'ls-remote' ? head() : '';
+      }),
+      source: {
+        mainIndex: vi.fn((ref: string) =>
+          Promise.resolve(ref === 'latest' ? previous : { ...selected, runNumber }),
+        ),
+        latestDigest: vi.fn(() => Promise.resolve(published)),
+      },
+      promote: vi.fn((newDigest: string) => {
+        published = newDigest;
+      }),
+      report: vi.fn(),
+      wait: vi.fn().mockResolvedValue(undefined),
+    };
+    return { deps, head, run: () => promoteMainLatest(env, deps) };
+  }
+
+  it('hands off the candidate only after confirming the public alias and source revision', async () => {
+    const { deps, head, run } = publication();
+    await expect(run()).resolves.toEqual(selected);
+    expect(deps.git).toHaveBeenCalledWith([
+      'merge-base',
+      '--is-ancestor',
+      previousRevision,
+      revision,
+    ]);
+    expect(head).toHaveBeenCalledTimes(2);
+    expect(deps.source.mainIndex).toHaveBeenCalledWith(digest);
+    expect(deps.promote).toHaveBeenCalledExactlyOnceWith(digest);
+    expect(deps.promote.mock.invocationCallOrder[0]).toBeLessThan(
+      deps.source.latestDigest.mock.invocationCallOrder[0]!,
+    );
+    expect(deps.report.mock.calls.flat().join(' ')).toContain(revision);
+  });
+
+  it('skips if main already advanced or advances before the write', async () => {
+    for (const firstTip of [currentTip, changedTip]) {
+      const { deps, head, run } = publication();
+      head.mockReturnValueOnce(firstTip).mockReturnValue(changedTip);
+      await expect(run()).resolves.toBeNull();
+      expect(deps.promote).not.toHaveBeenCalled();
+    }
+  });
+
+  it('skips an older run even when the published main commit is the same', async () => {
+    const { deps, run } = publication({
+      ...selected,
+      digest: otherDigest,
+      runNumber: '105',
+    });
+    await expect(run()).resolves.toBeNull();
+    expect(deps.promote).not.toHaveBeenCalled();
+    expect(deps.report.mock.calls.flat().join(' ')).toContain('run 105 already published');
+  });
+
+  it('rechecks a matching retry and refuses to reorder a pre-cutover index for the same commit', async () => {
+    const matching = publication({ ...selected, runNumber });
+    await expect(matching.run()).resolves.toEqual(selected);
+    expect(matching.deps.source.latestDigest).toHaveBeenCalledOnce();
+    expect(matching.deps.promote).not.toHaveBeenCalled();
+    const unorderable = publication({ ...selected, digest: otherDigest, runNumber: undefined });
+    await expect(unorderable.run()).rejects.toThrow('has no workflow run number');
+    expect(unorderable.deps.promote).not.toHaveBeenCalled();
+  });
+
+  it('fails closed on invalid run metadata or a different read-back digest', async () => {
+    const wrongRun = publication(null);
+    wrongRun.deps.source.mainIndex.mockResolvedValue({ ...selected, runNumber: '103' });
+    await expect(wrongRun.run()).rejects.toThrow('workflow run number');
+    expect(wrongRun.deps.promote).not.toHaveBeenCalled();
+    const conflict = publication(null);
+    conflict.deps.source.latestDigest.mockResolvedValue(otherDigest);
+    await expect(conflict.run()).rejects.toThrow('Conflicting read-back for GHCR latest');
+    expect(conflict.deps.report).not.toHaveBeenCalled();
+  });
+});
 
 describe('Annotated release source policy', () => {
   const directories: string[] = [];

@@ -154,6 +154,52 @@ function graph(opts: FixtureOptions = {}) {
 }
 
 describe('anonymous OCI image verification', () => {
+  it('verifies the main index and both platform graphs using main image metadata', async () => {
+    const labels = { 'org.opencontainers.image.version': 'latest' };
+    const { registry, selected, resources, platforms } = graph({
+      metadata: { ...labels, 'io.github.actions.run.number': '104' },
+      runtime: labels,
+    });
+    const main = { ...selected, version: 'latest' };
+    resources.set('manifests/latest', resources.get('manifests/' + main.digest)!);
+    expect(await registry.latestDigest()).toBe(main.digest);
+    expect(await registry.mainIndex('latest')).toEqual({ ...main, runNumber: '104' });
+    expect(await registry.mainIndex(main.digest)).toEqual({ ...main, runNumber: '104' });
+    await expect(registry.verify(main)).resolves.toEqual(platforms);
+    await expect(registry.tag(version)).rejects.toThrow('Invalid image version');
+    await expect(registry.tag('latest')).rejects.toThrow('exact release tag');
+  });
+
+  it('accepts a prior main index without ordering metadata and rejects invalid ordering metadata', async () => {
+    const labels = { 'org.opencontainers.image.version': 'latest' };
+    const old = graph({ metadata: labels });
+    expect(await old.registry.mainIndex(old.selected.digest)).toMatchObject({
+      revision,
+      runNumber: undefined,
+    });
+    const invalid = graph({ metadata: { ...labels, 'io.github.actions.run.number': '001' } });
+    await expect(invalid.registry.mainIndex(invalid.selected.digest)).rejects.toThrow('run number');
+    const release = graph();
+    release.resources.set(
+      'manifests/latest',
+      release.resources.get('manifests/' + release.selected.digest)!,
+    );
+    expect(await release.registry.latestDigest()).toBe(release.selected.digest);
+    await expect(release.registry.mainIndex('latest')).rejects.toThrow('Invalid image version');
+  });
+
+  it('checks main platform labels and attestations using the same graph verification as releases', async () => {
+    const labels = { 'org.opencontainers.image.version': 'latest' };
+    const wrongConfig = graph({ metadata: labels });
+    await expect(
+      wrongConfig.registry.verify({ ...wrongConfig.selected, version: 'latest' }),
+    ).rejects.toThrow('Invalid image version');
+    const missingSbom = graph({ metadata: labels, runtime: labels, omit: spdx, omitOn: 'arm64' });
+    await expect(
+      missingSbom.registry.verify({ ...missingSbom.selected, version: 'latest' }),
+    ).rejects.toThrow('Missing provenance or SBOM');
+  });
+
   const original: FixtureOptions = {
     runtime: { 'org.opencontainers.image.version': 'v' + version },
     health: ['CMD-SHELL', 'wget -qO- http://localhost:3000/health || exit 1'],
@@ -218,7 +264,7 @@ describe('anonymous OCI image verification', () => {
         .filter(Boolean),
     );
     expect(reads).toEqual(new Set(resources.keys()));
-    expect(await registry.tag('latest')).toBeNull();
+    expect(await registry.latestDigest()).toBeNull();
   });
 
   it('detects any missing descendant behind an identical digest, including a single platform layer', async () => {

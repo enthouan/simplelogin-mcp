@@ -98,7 +98,9 @@ async function history(mode: string) {
       return platforms;
     };
     const deps = {
-      releases: () => checkHistoryTags([previewedAnchor, image], git),
+      checkSource: () => {
+        checkHistoryTags([previewedAnchor, image], git);
+      },
       tag: async (tag: string) => {
         assert.equal(tag, version, 'Historical writes are exact-version only');
         const existing = await hub.historicalTagDigest(tag);

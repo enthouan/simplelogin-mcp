@@ -692,7 +692,7 @@ describe('Registry workflow wiring', () => {
     const build = workflow.jobs.docker.steps.find((step) => step.id === 'build');
     expect(build?.uses).toMatch(/^docker\/build-push-action@[a-f0-9]{40}$/);
     expect(workflow.jobs.docker.outputs?.['digest']).toBe(
-      '${{ steps.existing.outputs.digest || steps.build.outputs.digest }}',
+      "${{ startsWith(github.ref, 'refs/tags/') && (steps.existing.outputs.digest || steps.build.outputs.digest) || '' }}",
     );
     const publish = workflow.jobs.registry.steps.find((step) =>
       step.run?.endsWith('mcp-registry.ts publish'),

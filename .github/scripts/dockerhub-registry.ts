@@ -1,4 +1,4 @@
-// Read the release graph anonymously. Registry tokens here only grant public pull access.
+// Read image graphs anonymously. Registry tokens here only grant public pull access.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -46,6 +46,32 @@ export async function retryRead<T>(
       );
     }
   }
+}
+
+// Allow time for propagation of the tag and its graph. Never repeat the write here.
+export async function confirmTag(
+  tag: string,
+  digest: string,
+  previous: string | null,
+  deps: {
+    read: () => Promise<string | null>;
+    verify?: () => Promise<unknown>;
+    wait?: (ms: number) => Promise<void>;
+  },
+) {
+  await retryRead(
+    async () => {
+      const observed = await deps.read();
+      if (!observed || (observed !== digest && observed === previous))
+        throw new MissingContent(
+          `Write unconfirmed for ${tag}. Inspect the public tag before retrying.`,
+        );
+      assert.equal(observed, digest, `Conflicting read-back for ${tag}`);
+      await deps.verify?.();
+    },
+    true,
+    deps.wait,
+  );
 }
 
 async function publicGet(
@@ -127,7 +153,14 @@ export interface Identity {
   digest: string;
 }
 
-function imageLabels(value: unknown) {
+export const runNumberPattern = /^[1-9]\d*$/;
+
+export interface MainIndex extends Identity {
+  version: 'latest';
+  runNumber: string | undefined;
+}
+
+function imageLabels(value: unknown, main = false) {
   const labels = object(value);
   assert(
     labels['io.modelcontextprotocol.server.name'] === serverName,
@@ -140,7 +173,10 @@ function imageLabels(value: unknown) {
   assert(labels['org.opencontainers.image.licenses'] === 'MIT', 'Image license mismatch');
   const version = labels['org.opencontainers.image.version'];
   const revision = labels['org.opencontainers.image.revision'];
-  assert(typeof version === 'string' && versionPattern.test(version), 'Invalid image version');
+  assert(
+    typeof version === 'string' && (main ? version === 'latest' : versionPattern.test(version)),
+    'Invalid image version',
+  );
   assert(typeof revision === 'string' && revisionPattern.test(revision), 'Invalid image revision');
   return { version, revision };
 }
@@ -265,7 +301,7 @@ function runtimeArchitecture(
     );
   } else {
     assert.deepEqual(
-      imageLabels(runtime['Labels']),
+      imageLabels(runtime['Labels'], expected.version === 'latest'),
       { version: expected.version, revision: expected.revision },
       'Config identity mismatch',
     );
@@ -384,36 +420,44 @@ export class PublicRegistry {
     return { digest, json };
   }
 
-  private async index(ref: string) {
-    assert(
-      ref === 'latest' || versionPattern.test(ref) || digestPattern.test(ref),
-      'Invalid index ref',
-    );
-    const { digest, json } = await this.rawIndex(ref);
-    return {
-      identity: { ...imageLabels(json['annotations']), digest },
-      manifests: objects(json['manifests']),
-    };
-  }
-
-  async tag(ref: string): Promise<Identity | null> {
+  private async findIndex(ref: string) {
     try {
-      return (await this.index(ref)).identity;
+      return await this.rawIndex(ref);
     } catch (error) {
       if (error instanceof MissingContent) return null;
       throw error;
     }
+  }
+
+  async tag(ref: string): Promise<Identity | null> {
+    assert(versionPattern.test(ref), 'Expected an exact release tag');
+    const index = await this.findIndex(ref);
+    return index && { ...imageLabels(index.json['annotations']), digest: index.digest };
+  }
+
+  async latestDigest(): Promise<string | null> {
+    return (await this.findIndex('latest'))?.digest ?? null;
+  }
+
+  async mainIndex(ref: string): Promise<MainIndex | null> {
+    assert(ref === 'latest' || digestPattern.test(ref), 'Expected latest or a pinned main digest');
+    const index = await this.findIndex(ref);
+    if (index === null) return null;
+    const annotations = object(index.json['annotations']);
+    const { revision } = imageLabels(annotations, true);
+    const runNumber = annotations['io.github.actions.run.number'];
+    assert(
+      runNumber === undefined ||
+        (typeof runNumber === 'string' && runNumberPattern.test(runNumber)),
+      'Invalid main workflow run number',
+    );
+    return { version: 'latest', digest: index.digest, revision, runNumber };
   }
 
   // Early GHCR tags used a leading v and stored identity only in each platform config.
   async historicalTagDigest(tag: string): Promise<string | null> {
     assert(versionPattern.test(tag.replace(/^v/, '')), 'Expected an exact historical tag');
-    try {
-      return (await this.rawIndex(tag)).digest;
-    } catch (error) {
-      if (error instanceof MissingContent) return null;
-      throw error;
-    }
+    return (await this.findIndex(tag))?.digest ?? null;
   }
 
   async verifyHistorical(expected: Identity, sourceTag: string, requireSbom: boolean) {
@@ -431,9 +475,11 @@ export class PublicRegistry {
 
   // Hash every referenced byte, including compressed filesystem layers. Only JSON is buffered.
   async verify(expected: Identity): Promise<Record<string, string>> {
-    const { identity, manifests } = await this.index(expected.digest);
-    assert.deepEqual(identity, expected, 'Index differs from selected release');
-    return this.verifyManifests(expected, manifests);
+    assert(digestPattern.test(expected.digest), 'Expected a pinned image digest');
+    const { digest, json } = await this.rawIndex(expected.digest);
+    const identity = { ...imageLabels(json['annotations'], expected.version === 'latest'), digest };
+    assert.deepEqual(identity, expected, 'Index differs from selected image');
+    return this.verifyManifests(expected, objects(json['manifests']));
   }
 
   private async verifyManifests(
