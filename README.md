@@ -126,6 +126,23 @@ Next, follow the [recipe for your MCP client](https://simplelogin-mcp.com/gettin
 point it at the absolute path to `dist/index.js`, set `TRANSPORT=stdio` and `SL_API_KEY` in its
 private configuration, restart the client, and check the discovered tools.
 
+Or skip the clone and let npm build it on first launch:
+
+```json
+{
+  "mcpServers": {
+    "simplelogin": {
+      "command": "npx",
+      "args": ["-y", "github:enthouan/simplelogin-mcp"],
+      "env": { "TRANSPORT": "stdio", "SL_API_KEY": "sl-your-key-here" }
+    }
+  }
+}
+```
+
+Append `#<tag or commit>` to pin a version. This needs npm 11 (bundled with Node.js 24), and npm
+resolves dependencies from `package.json` rather than `pnpm-lock.yaml`.
+
 ### Docker Compose
 
 Use the bundled Compose file for an operator-managed persistent service:
