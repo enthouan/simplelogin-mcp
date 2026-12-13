@@ -652,14 +652,16 @@ describe('Registry workflow wiring', () => {
       'git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main',
     );
     expect(guard?.run).toContain('node .github/scripts/mcp-registry.ts policy');
-    expect(policy.outputs?.['revision']).toBe('${{ steps.policy.outputs.revision }}');
+    expect(policy.outputs?.['revision']).toBe(
+      '${{ steps.policy.outputs.revision || steps.main.outputs.revision }}',
+    );
     expect(workflow.jobs.docker.needs).toBe('release-policy');
     expect(workflow.jobs.registry.needs).toBe('docker');
   });
   it('runs only after Docker success for upstream stable release pushes', () => {
     const workflow = releaseWorkflow();
     const registry = workflow.jobs.registry;
-    expect(Object.keys(workflow.on)).toEqual(['push']);
+    expect(Object.keys(workflow.on).sort()).toEqual(['push', 'workflow_dispatch']);
     expect(registry.needs).toBe('docker');
     expect(registry.if).toContain("github.repository == 'enthouan/simplelogin-mcp'");
     expect(registry.if).toContain("github.event_name == 'push'");
@@ -676,7 +678,11 @@ describe('Registry workflow wiring', () => {
   it('isolates OIDC from Docker write permissions and disables checkout credentials', () => {
     const workflow = releaseWorkflow();
     expect(workflow.permissions).toEqual({ contents: 'read' });
-    expect(workflow.jobs.docker.permissions).toEqual({ contents: 'read', packages: 'write' });
+    expect(workflow.jobs.docker.permissions).toEqual({
+      contents: 'read',
+      actions: 'read',
+      packages: 'write',
+    });
     expect(workflow.jobs.registry.permissions).toEqual({ contents: 'read', 'id-token': 'write' });
     const checkout = workflow.jobs.registry.steps.find((step) =>
       step.uses?.startsWith('actions/checkout@'),
@@ -722,9 +728,13 @@ describe('Registry workflow wiring', () => {
     expect(verify).toBeGreaterThan(build);
     expect(smoke).toBeGreaterThan(verify);
     expect(aliases).toBeGreaterThan(smoke);
-    expect(steps[build]?.if).toBe("steps.existing.outputs.exists != 'true'");
+    expect(steps[build]?.if).toBe(
+      "steps.existing.outputs.exists != 'true' && !steps.prior.outputs.digest",
+    );
     const metadata = steps.find((step) => step.id === 'meta')?.with;
-    expect(metadata?.['tags']).toContain('type=sha,format=long,enable={{is_default_branch}}');
+    expect(metadata?.['tags']).toContain(
+      'type=raw,value=sha-${{ env.RELEASE_COMMIT }},enable={{is_default_branch}}',
+    );
     expect(metadata?.['tags']).not.toContain('pattern={{major}}.{{minor}}');
     for (const index of [existing, verify, smoke, aliases]) {
       expect(steps[index]?.if).toBe("startsWith(github.ref, 'refs/tags/')");

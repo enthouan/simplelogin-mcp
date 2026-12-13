@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { promoteMainLatest } from '../.github/scripts/dockerhub-main.js';
+import { mainRevision, prepareMain, promoteMainLatest } from '../.github/scripts/dockerhub-main.js';
 import type { MainIndex } from '../.github/scripts/dockerhub-registry.js';
 import {
   type Manifest,
@@ -40,6 +40,8 @@ describe('GHCR main promotion', () => {
     GITHUB_WORKFLOW_REF: `enthouan/simplelogin-mcp/.github/workflows/release.yml@${mainRef}`,
     GITHUB_SHA: revision,
     GITHUB_RUN_NUMBER: runNumber,
+    BUILD_ID: '1234',
+    BUILD_NUMBER: runNumber,
     RELEASE_COMMIT: revision,
     RELEASE_IMAGE_DIGEST: digest,
   };
@@ -55,12 +57,24 @@ describe('GHCR main promotion', () => {
     let published = previous?.digest ?? null;
     const deps = {
       git: vi.fn((args: string[]) => {
-        if (args[0] === 'rev-parse') return revision;
+        if (args[0] === 'rev-parse' || args[0] === 'rev-list') return revision;
         return args[0] === 'ls-remote' ? head() : '';
       }),
+      hub: {
+        host: 'docker.io' as const,
+        verify: vi.fn().mockResolvedValue({}),
+        latestDigest: vi.fn().mockResolvedValue(null),
+      },
       source: {
+        host: 'ghcr.io' as const,
+        verify: vi.fn().mockResolvedValue({}),
+        mainTag: vi.fn((sha: string): Promise<{ tag: string; index: MainIndex | null }> =>
+          Promise.resolve({ tag: 'sha-' + sha, index: prior }),
+        ),
         mainIndex: vi.fn((ref: string) =>
-          Promise.resolve(ref === 'latest' ? previous : { ...selected, runNumber }),
+          Promise.resolve(
+            ref === 'latest' ? previous : { ...selected, runNumber, runId: env.BUILD_ID },
+          ),
         ),
         latestDigest: vi.fn(() => Promise.resolve(published)),
       },
@@ -72,6 +86,182 @@ describe('GHCR main promotion', () => {
     };
     return { deps, head, run: () => promoteMainLatest(env, deps) };
   }
+
+  const retry = {
+    ...env,
+    GITHUB_EVENT_NAME: 'workflow_dispatch',
+    DISPATCH_REVISION: revision,
+    GITHUB_RUN_NUMBER: '112',
+    GITHUB_RUN_ID: '9999',
+  };
+  const prior = { ...selected, runNumber, runId: env.BUILD_ID };
+  function originalRun() {
+    const run = {
+      id: 1234,
+      run_number: 104,
+      head_sha: revision,
+      repository: { full_name: env.GITHUB_REPOSITORY },
+      head_branch: 'main',
+      path: '.github/workflows/release.yml',
+      event: 'push',
+      conclusion: 'failure',
+    };
+    const step = {
+      name: `Built main ${revision} at ${digest}`,
+      status: 'completed',
+      conclusion: 'success',
+    };
+    const read = vi.fn((path: string) =>
+      Promise.resolve(
+        path === '1234'
+          ? run
+          : {
+              total_count: 1,
+              jobs: [{ name: 'docker', run_id: 1234, head_sha: run.head_sha, steps: [step] }],
+            },
+      ),
+    );
+    return { run, step, read };
+  }
+
+  it('uses the prior Actions record and original digest on duplicate dispatch, without a build, promotion or deployment', async () => {
+    const { deps } = publication(prior);
+    const { read } = originalRun();
+    deps.hub.latestDigest.mockResolvedValue(digest);
+    const existing = await prepareMain(retry, deps.git, deps.source, read);
+    expect(existing).toEqual({ selected, runNumber, runId: '1234' });
+    expect(read.mock.calls).toEqual([['1234'], ['1234/jobs?filter=all&per_page=100']]);
+    expect(await promoteMainLatest(retry, deps)).toBeNull();
+    expect(deps.promote).not.toHaveBeenCalled();
+    expect(deps.source.verify).toHaveBeenCalledWith(selected);
+    expect(deps.hub.verify).toHaveBeenCalledWith(selected);
+  });
+
+  it('recovers a failed Hub copy while GHCR still owns latest after a second merge', async () => {
+    const { deps, head } = publication(prior);
+    head.mockReturnValue(changedTip);
+    const { read, run } = originalRun();
+    run.event = 'workflow_dispatch';
+    run.head_sha = previousRevision;
+    deps.git.mockImplementation((args) => {
+      if (args[0] === 'rev-parse') return previousRevision;
+      if (args[0] === 'rev-list') return previousRevision + '\n' + revision;
+      if (args[0] === 'ls-remote') return changedTip;
+      return '';
+    });
+    const later = { ...retry, GITHUB_SHA: previousRevision };
+    expect(await prepareMain(later, deps.git, deps.source, read)).toEqual({
+      selected,
+      runNumber,
+      runId: '1234',
+    });
+    expect(await promoteMainLatest(later, deps)).toEqual(selected);
+    expect(deps.promote).not.toHaveBeenCalled();
+  });
+
+  it('recovers a build by its long tag but never promotes the older of two quick merges', async () => {
+    const { deps, head } = publication(null);
+    const { read } = originalRun();
+    deps.source.mainTag.mockResolvedValueOnce({ tag: 'sha-' + revision, index: null });
+    expect(await prepareMain(retry, deps.git, deps.source, read)).toEqual({
+      buildTag: imageName + ':sha-' + revision,
+    });
+    expect(read).not.toHaveBeenCalled();
+    expect(await prepareMain(retry, deps.git, deps.source, read)).toEqual({
+      selected,
+      runNumber,
+      runId: '1234',
+    });
+    expect(deps.source.mainTag).toHaveBeenCalledWith(revision);
+    head.mockReturnValue(changedTip);
+    expect(await promoteMainLatest(retry, deps)).toBeNull();
+    expect(deps.source.verify).toHaveBeenCalledWith(selected);
+    expect(deps.promote).not.toHaveBeenCalled();
+    expect(deps.hub.latestDigest).not.toHaveBeenCalled();
+  });
+
+  it('builds, reuses and verifies the fallback when stable alias repair wins the lock', async () => {
+    const { deps } = publication(null);
+    const { read, step } = originalRun();
+    const tag = 'main-sha-' + revision;
+    deps.source.mainTag
+      .mockResolvedValueOnce({ tag, index: null })
+      .mockResolvedValue({ tag, index: prior });
+    expect(await prepareMain(env, deps.git, deps.source, read)).toEqual({
+      buildTag: imageName + ':' + tag,
+    });
+    expect(read).not.toHaveBeenCalled();
+    expect(await prepareMain(retry, deps.git, deps.source, read)).toEqual({
+      selected,
+      runNumber,
+      runId: '1234',
+    });
+    step.name = `Built main ${revision} at ${otherDigest}`;
+    await expect(prepareMain(retry, deps.git, deps.source, read)).rejects.toThrow(
+      'revision and digest',
+    );
+    deps.source.mainTag.mockResolvedValueOnce({ tag, index: { ...prior, digest: otherDigest } });
+    await expect(promoteMainLatest(retry, deps)).rejects.toThrow('SHA tag');
+    expect(deps.promote).not.toHaveBeenCalled();
+    expect(await promoteMainLatest(retry, deps)).toEqual(selected);
+    expect(deps.source.mainTag).toHaveBeenCalledTimes(5);
+    expect(deps.source.verify).toHaveBeenCalledWith(selected);
+    expect(deps.promote).toHaveBeenCalledExactlyOnceWith(digest);
+  });
+
+  it('refuses forged or incomplete build evidence instead of falling back to a rebuild', async () => {
+    for (const change of [
+      { path: '.github/workflows/ci.yml' },
+      { head_branch: 'topic' },
+      { head_sha: previousRevision },
+      { event: 'pull_request' },
+      { id: 1235 },
+      { run_number: 103 },
+      { repository: { full_name: 'other/repo' } },
+    ]) {
+      const { deps } = publication(prior);
+      const { run, read } = originalRun();
+      Object.assign(run, change);
+      await expect(prepareMain(retry, deps.git, deps.source, read)).rejects.toThrow(
+        'original main release run',
+      );
+    }
+    for (const change of [
+      { name: `Built main ${revision} at ${otherDigest}` },
+      { name: `Built main ${previousRevision} at ${digest}` },
+      { conclusion: 'skipped' },
+    ]) {
+      const { deps } = publication(prior);
+      const { step, read } = originalRun();
+      Object.assign(step, change);
+      await expect(prepareMain(retry, deps.git, deps.source, read)).rejects.toThrow(
+        'revision and digest',
+      );
+    }
+    const { deps } = publication({ ...prior, runId: undefined });
+    await expect(prepareMain(retry, deps.git, deps.source, originalRun().read)).rejects.toThrow(
+      'original main build identity',
+    );
+    deps.source.mainIndex.mockRejectedValue(new Error('ambiguous 404'));
+    await expect(prepareMain(retry, deps.git, deps.source, originalRun().read)).rejects.toThrow(
+      'ambiguous 404',
+    );
+  });
+
+  it('stops before promotion if a SHA tag, pinned graph or original build ID disagrees', async () => {
+    const { deps, run } = publication(null);
+    deps.source.mainTag.mockResolvedValueOnce({
+      tag: 'sha-' + revision,
+      index: { ...prior, digest: otherDigest },
+    });
+    await expect(run()).rejects.toThrow('SHA tag');
+    deps.source.verify.mockRejectedValueOnce(new Error('bad provenance'));
+    await expect(run()).rejects.toThrow('bad provenance');
+    await expect(promoteMainLatest({ ...retry, BUILD_ID: '9999' }, deps)).rejects.toThrow(
+      'workflow run',
+    );
+    expect(deps.promote).not.toHaveBeenCalled();
+  });
 
   it('hands off the candidate only after confirming the public alias and source revision', async () => {
     const { deps, head, run } = publication();
@@ -129,7 +319,7 @@ describe('GHCR main promotion', () => {
     const conflict = publication(null);
     conflict.deps.source.latestDigest.mockResolvedValue(otherDigest);
     await expect(conflict.run()).rejects.toThrow('Conflicting read-back for GHCR latest');
-    expect(conflict.deps.report).not.toHaveBeenCalled();
+    expect(conflict.deps.report.mock.calls.flat().join(' ')).not.toContain('Verified ghcr.io');
   });
 });
 
@@ -167,6 +357,55 @@ describe('Annotated release source policy', () => {
     command('git', ['update-ref', 'refs/remotes/origin/main', commit]);
     return { command, commit, env: { GITHUB_REF: 'refs/tags/v1.2.3', GITHUB_SHA: commit } };
   }
+
+  it('accepts only full first-parent dispatch SHAs at or before the trusted checkout', () => {
+    const { command, commit } = repository();
+    const git = (args: string[]) => command('git', args).trimEnd();
+    git(['remote', 'add', 'origin', git(['rev-parse', '--show-toplevel'])]);
+    git(['switch', '-c', 'topic']);
+    git(['commit', '--allow-empty', '-m', 'side branch']);
+    const side = git(['rev-parse', 'HEAD']);
+    git(['switch', 'main']);
+    git(['merge', '--no-ff', '-m', 'newer main', 'topic']);
+    const context = git(['rev-parse', 'HEAD']);
+    const env = {
+      GITHUB_ACTIONS: 'true',
+      GITHUB_EVENT_NAME: 'workflow_dispatch',
+      GITHUB_REPOSITORY: 'enthouan/simplelogin-mcp',
+      GITHUB_REF: 'refs/heads/main',
+      GITHUB_REF_PROTECTED: 'true',
+      GITHUB_SHA: context,
+      GITHUB_WORKFLOW_REF: 'enthouan/simplelogin-mcp/.github/workflows/release.yml@refs/heads/main',
+      RELEASE_COMMIT: commit,
+      DISPATCH_REVISION: commit,
+    };
+    expect(mainRevision(env, git)).toBe(commit);
+    expect(git(['rev-parse', 'HEAD'])).toBe(context);
+    for (const value of [
+      side,
+      'main',
+      commit.slice(0, 7),
+      commit.toUpperCase(),
+      'a'.repeat(40),
+      '',
+    ]) {
+      expect(() =>
+        mainRevision({ ...env, RELEASE_COMMIT: value, DISPATCH_REVISION: value }, git),
+      ).toThrow();
+    }
+    for (const change of [
+      { GITHUB_EVENT_NAME: 'push' },
+      { GITHUB_EVENT_NAME: 'workflow_run' },
+      { GITHUB_REF: 'refs/tags/v1.2.3' },
+      { GITHUB_REF: 'refs/heads/topic' },
+      { GITHUB_REPOSITORY: 'fork/repo' },
+      { GITHUB_REF_PROTECTED: 'false' },
+      { GITHUB_SHA: commit },
+      { GITHUB_WORKFLOW_REF: 'other' },
+      { DISPATCH_REVISION: context },
+    ])
+      expect(() => mainRevision({ ...env, ...change }, git)).toThrow();
+  });
 
   it('accepts an annotated tag of the checked-out main commit, including tag-object event SHAs', () => {
     const repo = repository();

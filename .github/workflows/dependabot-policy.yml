@@ -1,0 +1,57 @@
+name: Dependabot Policy
+
+# fetch-metadata requires a PR payload. The privileged workflow verifies that
+# this file matches protected main before trusting the eligibility step.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  policy:
+    name: Dependabot ${{ github.event.pull_request.number }} at ${{ github.event.pull_request.head.sha }}
+    if: >-
+      github.repository == 'enthouan/simplelogin-mcp' &&
+      github.actor == 'dependabot[bot]' &&
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.base.ref == 'main' &&
+      !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fetch Dependabot metadata
+        id: metadata
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+        with:
+          github-token: ${{ github.token }}
+
+      - name: Check every update in the verified commit
+        id: policy
+        env:
+          UPDATES: ${{ steps.metadata.outputs.updated-dependencies-json }}
+        run: |
+          set -euo pipefail
+          allowed=$(jq -c '
+            type == "array" and length > 0 and all(.[];
+              (.packageEcosystem | IN("npm", "npm_and_yarn", "github-actions", "github_actions", "docker")) and
+              (.updateType | IN("version-update:semver-patch", "version-update:semver-minor"))
+            )' <<< "$UPDATES")
+          echo "allowed=$allowed" >> "$GITHUB_OUTPUT"
+          echo "All updates eligible for automatic merge: $allowed" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Eligible for automatic merge
+        if: steps.policy.outputs.allowed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          # The pinned action reads the first commit. Require it to be the entire PR.
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/commits" |
+            jq -e --arg head "$HEAD_SHA" 'length == 1 and .[0].sha == $head'

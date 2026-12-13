@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -403,6 +403,8 @@ describe('Docker Hub main mirror', () => {
     GITHUB_REF: 'refs/heads/main',
     GITHUB_REF_PROTECTED: 'true',
     GITHUB_RUN_NUMBER: '104',
+    BUILD_ID: '1234',
+    BUILD_NUMBER: '104',
     GITHUB_WORKFLOW_REF: `${repo}/.github/workflows/release.yml@refs/heads/main`,
   };
   function mirror(previous: string | null = other.digest) {
@@ -410,7 +412,9 @@ describe('Docker Hub main mirror', () => {
     const platforms = { amd64: selected.digest, arm64: other.digest };
     const source = {
       host: 'ghcr.io' as const,
-      mainIndex: vi.fn().mockResolvedValue({ ...main, runNumber: mainEnv.GITHUB_RUN_NUMBER }),
+      mainIndex: vi
+        .fn()
+        .mockResolvedValue({ ...main, runNumber: mainEnv.BUILD_NUMBER, runId: mainEnv.BUILD_ID }),
       latestDigest: vi.fn().mockResolvedValue(main.digest),
       verify: vi.fn().mockResolvedValue(platforms),
     };
@@ -424,7 +428,9 @@ describe('Docker Hub main mirror', () => {
       return true;
     });
     const deps = {
-      git: vi.fn((args: string[]) => (args[0] === 'rev-parse' ? revision : '')),
+      git: vi.fn((args: string[]) =>
+        ['rev-parse', 'rev-list'].includes(args[0]!) ? revision : '',
+      ),
       source,
       hub,
       confirmPublic: vi.fn().mockResolvedValue(undefined),
@@ -493,6 +499,35 @@ describe('Docker Hub main mirror', () => {
     await expect(run()).resolves.toEqual(main);
     expect(write).toHaveBeenCalledExactlyOnceWith(main);
     expect(deps.report.mock.calls.flat().join(' ')).toContain('Verified an uncertain copy');
+  });
+
+  it('repairs only the original digest on dispatch after a failed copy and skips a late superseded approval', async () => {
+    const { deps, write } = mirror();
+    const dispatched = {
+      ...mainEnv,
+      GITHUB_EVENT_NAME: 'workflow_dispatch',
+      GITHUB_SHA: other.revision,
+      DISPATCH_REVISION: revision,
+      GITHUB_RUN_NUMBER: '200',
+      GITHUB_RUN_ID: '5678',
+    };
+    deps.git.mockImplementation((args) =>
+      args[0] === 'rev-parse'
+        ? other.revision
+        : args[0] === 'rev-list'
+          ? other.revision + '\n' + revision
+          : '',
+    );
+    const run = () => mirrorMainLatest(dispatched, deps);
+    write.mockReturnValueOnce(false);
+    await expect(run()).rejects.toThrow('unconfirmed');
+    await expect(mirrorMainLatest({ ...dispatched, BUILD_ID: '5678' }, deps)).rejects.toThrow(
+      'does not identify',
+    );
+    await expect(run()).resolves.toEqual(main);
+    deps.source.latestDigest.mockResolvedValue(other.digest);
+    await expect(run()).resolves.toBeNull();
+    expect(write.mock.calls).toEqual([[main], [main]]);
   });
 
   it('cannot use a manual recovery run or a release digest as a main publisher', async () => {
@@ -727,6 +762,8 @@ describe('Docker Hub workflow wiring', () => {
     expect(caller.if).toContain("startsWith(github.ref, 'refs/tags/v')");
     expect(caller.with).toEqual({
       'main-latest': "${{ github.ref == 'refs/heads/main' }}",
+      'build-id': '${{ needs.docker.outputs.build-id }}',
+      'build-number': '${{ needs.docker.outputs.build-number }}',
       tag: '${{ github.ref_name }}',
       revision: '${{ needs.docker.outputs.main-revision || needs.docker.outputs.revision }}',
       digest: '${{ needs.docker.outputs.main-digest || needs.docker.outputs.digest }}',
@@ -756,12 +793,19 @@ describe('Docker Hub workflow wiring', () => {
       /build-push-action|mcp-publisher|mcp-registry\.ts publish|docker build /,
     );
   });
-  it('routes only guarded main pushes to the mirror and holds the GHCR lock through read-back', () => {
+  it('routes only guarded main pushes and release dispatches to the mirror and holds the GHCR lock through read-back', () => {
     expect(dockerhub.on['workflow_call']?.inputs?.['main-latest']?.default).toBe(false);
     expect(dockerhub.on['workflow_dispatch']?.inputs?.['main-latest']).toBeUndefined();
     expect(preview.if).toContain('!inputs.main-latest');
     expect(mirror.if).toContain('inputs.main-latest');
-    expect(mirror.if).toContain("github.event_name == 'push'");
+    expect(mirror.if).toContain(
+      "github.event_name == 'push' || github.event_name == 'workflow_dispatch'",
+    );
+    expect(mirror.env).toEqual({
+      BUILD_ID: '${{ inputs.build-id }}',
+      BUILD_NUMBER: '${{ inputs.build-number }}',
+      DISPATCH_REVISION: '${{ github.event.inputs.revision }}',
+    });
     expect(mirror.if).toContain("github.ref == 'refs/heads/main' && github.ref_protected");
     expect(mirror.if).toContain(
       "github.workflow_ref == 'enthouan/simplelogin-mcp/.github/workflows/release.yml@refs/heads/main'",
@@ -775,6 +819,29 @@ describe('Docker Hub workflow wiring', () => {
     expect(smoke?.env?.['VERIFIED_DIGEST']).toBe('${{ steps.mirror.outputs.digest }}');
     expect(steps.indexOf(smoke!)).toBeGreaterThan(steps.indexOf(copy!));
   });
+  it('requires explicit recovery before either manual writer can use credentials', () => {
+    const flag = 'DOCKERHUB_ALLOW_MANUAL_RECOVERY';
+    const steps = writer.steps!;
+    const guard = steps[0]!;
+    expect(guard.if).toBe("github.event_name == 'workflow_dispatch'");
+    expect(guard.env).toEqual({ ALLOW_RECOVERY: '${{ vars.DOCKERHUB_ALLOW_MANUAL_RECOVERY }}' });
+    expect(guard.run).toBe('test "$ALLOW_RECOVERY" = true');
+    for (const value of [undefined, '', 'false', '1', 'TRUE', 'true ', 'true']) {
+      const result = spawnSync('bash', ['-e', '-c', guard.run!], {
+        env: { ALLOW_RECOVERY: value },
+      });
+      expect(result.status).toBe(value === 'true' ? 0 : 1);
+    }
+    expect(JSON.stringify([release, preview, mirror])).not.toContain(flag);
+    expect(JSON.stringify(writer.env)).not.toContain('secrets.');
+    const writers = steps.filter((step) => JSON.stringify(step).includes('secrets.'));
+    expect(writers.map((step) => step.if)).toEqual([
+      undefined,
+      "github.event_name == 'workflow_dispatch' && inputs.include_history",
+    ]);
+    expect(writers.every((step) => steps.indexOf(step) > 0)).toBe(true);
+  });
+
   it('keeps owner credentials in the writer steps, with trusted checkout, installation and preview first', () => {
     expect(writer.environment).toBe('dockerhub');
     const steps = writer.steps!;

@@ -8,6 +8,10 @@ on:
       DOCKERHUB_TOKEN:
         required: true
     inputs:
+      build-id:
+        type: string
+      build-number:
+        type: string
       main-latest:
         description: Copy the verified GHCR main digest to Docker Hub latest
         type: boolean
@@ -115,6 +119,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
+      - name: Require explicit enablement for manual exact-version recovery
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          ALLOW_RECOVERY: ${{ vars.DOCKERHUB_ALLOW_MANUAL_RECOVERY }}
+        run: test "$ALLOW_RECOVERY" = true
+
       - *checkout
       - *node
       - &pnpm
@@ -182,9 +192,14 @@ jobs:
   latest:
     if: >-
       inputs.main-latest && github.repository == 'enthouan/simplelogin-mcp' &&
-      github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
       github.workflow_ref == 'enthouan/simplelogin-mcp/.github/workflows/release.yml@refs/heads/main'
     environment: dockerhub
+    env:
+      DISPATCH_REVISION: ${{ github.event.inputs.revision }}
+      BUILD_ID: ${{ inputs.build-id }}
+      BUILD_NUMBER: ${{ inputs.build-number }}
     # Hold the GHCR writer lock from the source recheck through anonymous read-back.
     concurrency:
       group: release-publishing-${{ github.repository }}

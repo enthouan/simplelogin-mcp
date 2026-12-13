@@ -76,27 +76,30 @@ on the 1st and 15th at 08:30, 09:00, and 09:30 respectively, in the America/Los_
 Security updates run independently of this version-update schedule. CI remains the gate for every
 generated dependency pull request, including a non-publishing Docker/release dry run for PRs.
 
-Repository auto-merge must be enabled for low-risk Dependabot updates, but only the
-`Dependabot Auto-Merge` workflow can opt a pull request into it. The workflow is limited to
-same-repository, non-draft pull requests authored and triggered by `dependabot[bot]` and targeting
-`main`; it does not check out or execute pull request code.
+The read-only `Dependabot Policy` workflow runs on `pull_request` for same-repository,
+non-draft PRs authored and triggered by `dependabot[bot]` against `main`. It uses the pinned
+metadata action with commit verification enabled. The successful eligibility step belongs to
+the exact PR number and head SHA. Every update in a group must be a verified
+`version-update:semver-patch` or `version-update:semver-minor` for npm/pnpm
+(`npm` or `npm_and_yarn`), GitHub Actions (`github-actions` or `github_actions`), or Docker
+(`docker`). Major updates, unknown classifications, unsupported ecosystems and extra commits
+require manual review.
 
-Auto-merge is allowed only for Dependabot metadata classified as `version-update:semver-patch` or
-`version-update:semver-minor` in these ecosystems:
+For `dependabot/**` branches, either policy or PR CI completion triggers `Dependabot Auto-Merge`
+from protected `main`. A PR can change its own workflow. Before trusting the eligibility step,
+the merge job compares the policy workflow's Git blob at the exact PR head with the one on
+current protected `main`. Changes to the policy workflow require manual review. The merge job
+reads the current PR and both workflow results directly from GitHub without running PR code
+or consuming artifacts. It matches the triggering workflow by path, workflow ID, run ID and
+attempt. Both `check` and `docker` must succeed on the current head in the latest complete CI
+attempt. The single signed bot commit must be based on the current main tip. All review
+conversations must be resolved and GitHub must permit the normal squash with that exact
+head. A stale, partial or blocked result leaves the PR open. After
+resolving a blocker, rerun all CI jobs on the same eligible head or have Dependabot rebase
+a stale branch so the checks run again.
 
-- `github-actions`
-- `docker`
-- `npm`
-
-Branch protection remains the final merge gate. `main` requires strict required checks and
-conversation resolution, and Docker Dependabot updates rely on the required `docker` CI dry-run
-before they can land automatically.
-
-Keep these dependency updates manual:
-
-- major updates, including grouped GitHub Actions PRs where Dependabot reports a major update;
-- Docker runtime baseline jumps such as `node:24-bookworm-slim` to `node:26-bookworm-slim`;
-- pull requests from forks, draft pull requests, and non-Dependabot dependency updates.
+The confirmed squash triggers [main image publication](docs/dockerhub.md#recover-a-missing-main-dispatch).
+Human merges retain normal push publication.
 
 ## Adding Or Changing API Coverage
 

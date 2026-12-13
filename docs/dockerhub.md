@@ -83,31 +83,68 @@ The v1.0.5 tag run predated Docker Hub automation. PR #176 was open and `v1.1.0`
 For a rollback, resolve all pending writers first and use a reviewed PR. Restoring a stable digest
 to Docker Hub `latest` requires a separate rollout decision and an approved registry write.
 
-### Optional automatic publishing
+### Activate unattended publishing
 
-The live `dockerhub` environment already allows the `main` branch and `v*.*.*` tags, and
-`enthouan` is its required reviewer. Both publishing secrets and the confirmed repository
-variable are provisioned there. The caller passes both secrets by name and the protected jobs
-use the environment values.
+Keep the current `dockerhub` reviewer until the owner authorizes a separate cutover. With the
+reviewer in place, land the guard on protected `main`, verify a normal publication and collect
+the [first bot publication evidence](#first-live-dependabot-validation). Confirm the verified
+stable tag path uses the guarded workflow too. Merging the workflow does not change any settings.
+
+1. Audit every workflow that can use `dockerhub`, including tags and outstanding deployments.
+   Resolve queued, waiting and active writers. GitHub [reruns](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
+   use the original ref and commit for up to 30 days. Never approve or rerun pre-guard writers,
+   including historical copies. Keep review until unsafe runs can no longer be rerun. Use a fresh
+   dispatch on reviewed `main` for recovery. Restrict tag creation to trusted releases and keep
+   old tags immutable.
+2. Verify that only the branch `main` and tags `v*.*.*` may deploy, administrator bypass is off,
+   and the publisher secrets and confirmed destination exist only in the environment. Check that
+   `DOCKERHUB_ALLOW_MANUAL_RECOVERY` is absent at environment, repository and inherited scopes.
+3. With explicit authorization, remove the required reviewer and read back the restrictions.
+   Normal verified stable releases and main mirrors, including trusted `release.yml` dispatches,
+   can now publish unattended. Direct `dockerhub.yml` previews remain available. Its manual
+   `publish=true` job fails before checkout or credential use, including for `include_history`.
+
+[GitHub environment settings](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments) ·
 [Reusable workflow secrets](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows)
 
-Trello-style automatic publishing would remove the required reviewer for routine runs. Make
-that approval-policy change separately. Retain the two allowed refs and keep administrator bypass
-disabled. First deploy a default-off guard that checks a `dockerhub` environment variable such as
-`DOCKERHUB_ALLOW_MANUAL_RECOVERY` before every manual `publish=true` writer, including the fixed
-backfill. Leave the variable unset for normal operation. For an exceptional recovery, restore
-the required reviewer, allow self-review, enable the variable for the approved recovery window,
-and approve the specific previewed run. After recovery, unset the variable and resolve any pending
-manual writers before removing the reviewer again.
-[GitHub environment settings](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments) ·
-[Trello reference](https://github.com/enthouan/trello-mcp/pull/269)
+### Open a manual recovery window
+
+1. Obtain owner approval for the previewed tag, commit, digest and any historical batch. Confirm
+   the reviewed workflow is still on protected `main`. Check for other pending writers.
+2. First restore or confirm `enthouan` as required reviewer, allow self-review, keep administrator
+   bypass disabled and verify the ref rules. This also gates routine publications. Only then set
+   `DOCKERHUB_ALLOW_MANUAL_RECOVERY` to the exact lowercase value `true` in **dockerhub**.
+3. Submit a fresh dispatch with the reviewed inputs. Inspect its preview and approve only that
+   specific writer. After completion or failure, remove the variable and confirm it is absent.
+   Reject or resolve any other waiting or active manual writers before restoring the prior
+   reviewer policy. Keep the reviewer if unattended publishing has yet to be authorized.
 
 ## What a main push publishes
 
-The build pushes `sha-<full-main-sha>` to GHCR. A separate step checks the live protected branch
-tip again immediately before promotion. The OCI index records the release workflow run number
-so an older run cannot replace a newer run's `latest` for the same commit. The step exposes the
-digest and source revision only after the public GHCR alias resolves to that digest.
+Human merges use the normal push event. A squash by the built-in token suppresses the push
+workflow. After [Dependabot policy and CI](../CONTRIBUTING.md#dependency-maintenance) pass,
+the trusted workflow uses the [synchronous merge API](https://docs.github.com/en/rest/pulls/pulls#merge-a-pull-request)
+with the tested head and `squash`. Only a confirmed merge supplies the full resulting commit to
+a [release dispatch](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event)
+on protected `main`. GitHub [allows this trigger with the built-in token](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow#triggering-a-workflow-from-a-workflow).
+There is no pending auto-merge request to wait for.
+
+The workflow validates the selected revision against first-parent history at the event commit
+and verifies that commit against upstream main. The run's displayed head can be newer than the
+source. Use the full revision from the Docker job summary to check the build and approval.
+Under the shared lock, the workflow reuses the same commit's GHCR `latest` or looks up
+`sha-<full-main-sha>`. If a stable release already owns that tag, the publisher verifies its
+revision, identity, exact `X.Y.Z` digest and full graph before using `main-sha-<full-main-sha>`
+for the main build, retries and promotion. The stable alias stays intact. For a prior main
+build the publisher checks the original run URL, number, workflow, main branch and
+successful `Built main <revision> at <digest>` step in GitHub Actions. The job re-reads the
+pinned digest and verifies the entire graph. Missing run evidence, a conflicting tag or an
+unverifiable graph stops recovery. Never overwrite a stable release that has claimed the SHA alias.
+
+A new build writes the long SHA tag first. Only the current live tip can advance GHCR `latest`.
+The original build number orders same-commit publications. A completed retry verifies both
+public graphs without a build, tag write or new deployment. A partial retry passes the original
+build ID, number, revision and pinned digest to the protected mirror after GHCR read-back.
 
 `dockerhub / latest` shares the GHCR writer's `release-publishing-${{ github.repository }}`
 concurrency group. It checks that the source revision is still on protected `main` and rechecks
@@ -117,7 +154,8 @@ different digest. The job reads back both public aliases, verifies both complete
 exercises the digest-pinned Docker Hub image with the same offline smoke as a release.
 
 To investigate a lagging mirror, find the `release` run that promoted the current GHCR digest
-and rerun its `dockerhub / latest` job as needed. Review the deployment if GitHub requests it.
+and confirm it uses the guarded workflow before retrying `dockerhub / latest`. Review the
+deployment if GitHub requests it.
 Use the job summaries to record both raw index and platform digests and the revision. Use the
 following read-only check from a shell with regctl to verify `latest` or a shared exact tag.
 
@@ -136,6 +174,76 @@ following read-only check from a shell with regctl to verify `latest` or a share
   cmp "$dir/ghcr.io" "$dir/docker.io"
 )
 ```
+
+## Recover a missing main dispatch
+
+If the merge or dispatch response was lost, inspect the PR, the merge job summary and existing
+`release.yml` runs first. Confirm the actual upstream squash by `github-actions[bot]` and
+match it to the tested PR. Check the Docker job summaries for that full revision, including
+runs whose head SHA is newer. A failed dispatch job can still have started a release.
+
+```bash
+repo=enthouan/simplelogin-mcp
+gh api "repos/$repo/pulls/$PR" --jq '{merged, actor: .merged_by.login, base: .base.ref, tested: .head.sha, squash: .merge_commit_sha}'
+gh run list --repo "$repo" --workflow release.yml --branch main --limit 30 \
+  --json databaseId,event,headSha,status,conclusion,url
+```
+
+If only the mirror failed and the original run uses the guarded workflow, prefer rerunning
+its `dockerhub / latest` job by job ID.
+Review the exact digest before approval. If dispatch is missing or a fresh recovery run is
+needed, obtain authorization for that revision and run the following with `SQUASH` set to
+the full confirmed merge commit. Use `release.yml` for main recovery. A direct dispatch of
+`dockerhub.yml` is for exact releases only.
+
+```bash
+gh workflow run release.yml --repo enthouan/simplelogin-mcp --ref main -f revision="$SQUASH"
+```
+
+Check the resulting run URL, selected SHA, original builder and verified digest. If another
+commit has taken over GHCR `latest`, leave both current aliases alone. A delayed approval
+will skip a superseded copy. Do not rerun a legacy writer or dispatch old missed bot builds
+to validate the new path.
+
+### First live Dependabot validation
+
+**Pending rollout and authorization.** Use one new eligible Dependabot squash that reaches
+GHCR `latest`. Record the PR, tested head, both required results, merge run, full squash SHA,
+dispatch run URL and original build number. Check the Docker summary against the squash, then
+record the `dockerhub / latest` deployment URL, reviewer, approval time and native offline
+smoke result. If superseded, record the skip and use the next eligible publication for parity.
+
+From the reviewed repository root with Node 24, set `SQUASH` and `DIGEST` to the confirmed
+commit and Docker job's pinned index digest. This read-only check uses anonymous pull tokens,
+verifies the SHA alias and both public graphs, and prints the index and Linux platform
+digests to record for **each** registry.
+
+```bash
+SQUASH="$SQUASH" DIGEST="$DIGEST" node --input-type=module <<'JS'
+import assert from 'node:assert/strict';
+import { PublicRegistry } from './.github/scripts/dockerhub-registry.ts';
+const { SQUASH: revision, DIGEST: digest } = process.env;
+const expected = { version: 'latest', revision, digest };
+for (const host of ['ghcr.io', 'docker.io']) {
+  const registry = new PublicRegistry(host);
+  const index = await registry.mainIndex('latest');
+  assert.equal(index?.revision, revision);
+  assert.equal(index?.digest, digest);
+  if (host === 'ghcr.io') {
+    const alias = await registry.mainTag(revision);
+    assert.equal(alias.index?.digest, digest);
+    console.log({ tag: alias.tag });
+  }
+  const platforms = await registry.verify(expected);
+  assert.equal(await registry.latestDigest(), digest);
+  console.log({ host, revision, digest, ...platforms, runId: index.runId, runNumber: index.runNumber });
+}
+JS
+```
+
+Compare the two index, amd64 and arm64 digests pairwise. Match the run ID and number to the
+builder. Confirm that no stable version, release alias or MCP Registry entry was published by
+the dispatch. Record the results with [issue #181](https://github.com/enthouan/simplelogin-mcp/issues/181).
 
 ## What a release copies
 
@@ -171,7 +279,7 @@ the maintainer recovers the secondary destination.
 
 ## Retry an interrupted copy
 
-Inspect the job summaries and the public exact tag. For a tag that uses the exact-only workflow,
+Inspect the job summaries and the public exact tag. For a tag that uses the guarded exact-only workflow,
 rerun `dockerhub / publish` using its `databaseId` from the failed attempt. For an older workflow,
 a failed preview or an implementation fix, use the recovery dispatch below.
 
@@ -209,8 +317,9 @@ gh workflow run dockerhub.yml --repo "$repo" --ref main \
 ```
 
 Obtain explicit approval for that release, commit, digest, workflow/ref and exact tag.
-Use the same three values, inspect the new preview, and approve the protected
-environment for the selected run.
+[Open a manual recovery window](#open-a-manual-recovery-window) before requesting the write.
+Use the same three values, inspect the new preview and approve the selected run. Close the
+window even if the copy fails.
 
 ```bash
 gh workflow run dockerhub.yml --repo "$repo" --ref main \
@@ -254,6 +363,7 @@ gh workflow run dockerhub.yml --repo enthouan/simplelogin-mcp --ref main \
   -f include_history=true -f publish=false
 ```
 
-After approval, use the same inputs with `publish=true`. The historical batch can create or
+After approval, [open a manual recovery window](#open-a-manual-recovery-window) and use the
+same inputs with `publish=true`. Close it after the attempt. The historical batch can create or
 repair only the listed exact tags and the exact v1.0.5 anchor. Use regular recovery for v1.0.3
 and v1.0.4. A retry verifies already completed copies before proceeding to the next tag.

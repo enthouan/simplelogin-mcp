@@ -4,8 +4,9 @@ This is the public maintainer checklist for publishing `simplelogin-mcp`. The re
 protected `main` branch, pull-request validation, semver tags, GitHub Releases, and GHCR images.
 Stable release tags also publish the matching `server.json` to the official MCP Registry after the
 tagged Docker image is published and verified.
-The [Docker Hub publishing workflow](dockerhub.md) copies the verified stable image
-after a maintainer reviews the destination, digest and proposed tags.
+The [Docker Hub publishing workflow](dockerhub.md) copies the verified stable image.
+The current reviewer remains in place until a separately authorized
+[unattended publishing cutover](dockerhub.md#activate-unattended-publishing).
 
 The durable [image trust policy](registry-readiness.md#supply-chain-and-image-trust) requires every
 future image published from `main` or a semver tag to carry explicit max-mode BuildKit SLSA
@@ -194,16 +195,22 @@ image, or adding another registry or signing mechanism.
 ## GitHub Actions And GHCR
 
 [.github/workflows/release.yml](../.github/workflows/release.yml) builds and publishes the Docker
-image to GHCR on pushes to `main` and on semver tags matching `v*.*.*`.
+image to GHCR on pushes to `main`, semver tags matching `v*.*.*` and protected-main dispatches
+for confirmed bot squashes or recovery. A dispatch accepts only a full mainline `revision`.
+It cannot select the version-tag or MCP Registry jobs.
+[Dependabot policy](../CONTRIBUTING.md#dependency-maintenance) ·
+[Dispatch recovery and rollout evidence](dockerhub.md#recover-a-missing-main-dispatch)
 
-Every image index produced by either trigger must have per-platform max-mode BuildKit SLSA
+Every image index produced by these triggers must have per-platform max-mode BuildKit SLSA
 provenance and a native SPDX SBOM. These are native BuildKit attestation manifests, not a separate
 GitHub artifact attestation or Cosign signature. Do not describe the images as separately signed.
 
 Expected image tags:
 
-- protected main pushes: `sha-<full-main-sha>` and guarded promotion to `latest`;
-- semver tag pushes: `X.Y.Z`, `X.Y`, and `sha-<full-main-sha>`.
+- protected main pushes and dispatches use `sha-<full-main-sha>` and guarded promotion to `latest`.
+  When a verified exact stable release owns that alias, the main build and retries use
+  `main-sha-<full-main-sha>` instead.
+- semver tag pushes publish `X.Y.Z`, `X.Y`, and `sha-<full-main-sha>`.
 
 Image writers are serialized across main and release tags, with pending runs queued rather than
 replacing each other using GitHub's documented
@@ -213,11 +220,13 @@ lint the two writer workflows with `actionlint -ignore '^unexpected key "queue" 
 and lint the other workflows normally. The workflow contract tests separately require the exact
 queue configuration. Remove this narrow compatibility exception when actionlint supports it.
 
-On a main push, the build writes the commit tag and returns its immutable index digest. Promotion
-requires the live protected main tip and the current workflow run number for that index. An older
-run for the same commit preserves a newer run's published digest. After public GHCR read-back,
-the Docker job passes the verified digest and revision to `dockerhub / latest`. The mirror uses
-the same writer group and rechecks GHCR `latest` before copying.
+For main publication the workflow checks out the selected source separately from the trusted
+workflow implementation. The image tag, revision labels, index annotations and smoke expectations
+use that source even if the dispatch starts at a newer commit. The Docker job has `actions: read`
+to verify the original run and its recorded digest before reuse. Only the live main tip may
+advance GHCR `latest`. After anonymous verification the mirror uses the same writer group and
+checks the original build identity and GHCR alias again before copying. A completed retry skips
+the build, both writes and a redundant approval.
 
 A stable release first anonymously checks the exact version and Registry
 entry. An existing image must match the release version, source commit, ownership and runtime
@@ -314,7 +323,8 @@ verify_image_trust ghcr.io/enthouan/simplelogin-mcp:sha-<full-main-sha>
 
 Run the check after the `docker` jobs on both `main` and the semver tag succeed. The
 `latest` check covers the default-branch publication; `X.Y.Z` and `X.Y` cover the tag publication;
-the immutable `sha-<full-main-sha>` tag ties the evidence back to the source commit. Record the
+the shared `sha-<full-main-sha>` alias may point to the stable release. Check the separate
+`main-sha-<full-main-sha>` tag when the main job reported that fallback. Record the
 resolved index digest and the two platform digests in the release evidence.
 
 BuildKit scans the final image stage for the native SBOM by default. Packages used only in earlier
@@ -397,7 +407,10 @@ and `dockerhub / publish` use the exact stable version. These jobs run independe
 and `registry` succeed and their read-backs pass, continue the approved GitHub Release and
 recover the Docker Hub copy independently.
 
-The manual recovery workflow and historical backfill write exact versions. For the 13 originals
+The manual recovery workflow and historical backfill write exact versions. Preview on current
+protected `main`. Both writers require a [reviewed recovery window](dockerhub.md#open-a-manual-recovery-window)
+with `DOCKERHUB_ALLOW_MANUAL_RECOVERY=true` in the environment. Never rerun pre-guard writers.
+Routine main and stable publications leave that variable unset. For the 13 originals
 through v1.0.2, the backfill verifies pinned digests, original per-platform attestations and
 HTTP health checks. New releases use the full release gate. [Docker Hub publishing runbook](dockerhub.md)
 
