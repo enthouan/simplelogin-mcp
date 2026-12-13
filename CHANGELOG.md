@@ -12,6 +12,8 @@ when you recreate the service. [Docker Compose controls](https://simplelogin-mcp
   preserves the digest of its GHCR image. ([Docker Compose — Streamable HTTP](https://simplelogin-mcp.com/getting-started/docker/) · [#160](https://github.com/enthouan/simplelogin-mcp/pull/160), [#162](https://github.com/enthouan/simplelogin-mcp/pull/162))
 - Choose which tools clients can discover and call using `SIMPLELOGIN_ENABLED_TOOLS` and
   `SIMPLELOGIN_DISABLED_TOOLS`. ([Tool selection](https://simplelogin-mcp.com/reference/configuration/#tool-selection) · [#170](https://github.com/enthouan/simplelogin-mcp/pull/170))
+- Run the server straight from a Git ref with `npx github:enthouan/simplelogin-mcp#<ref>`: npm
+  now builds `dist/` on install.
 
 ### Changed
 
