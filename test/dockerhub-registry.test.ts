@@ -170,6 +170,113 @@ describe('anonymous OCI image verification', () => {
     await expect(registry.tag('latest')).rejects.toThrow('exact release tag');
   });
 
+  it('binds a full SHA tag and the original upstream run URL to the main index', async () => {
+    const metadata = {
+      'org.opencontainers.image.version': 'latest',
+      'io.github.actions.run.number': '104',
+      'io.github.actions.run.url': source + '/actions/runs/1234',
+    };
+    const { registry, resources, selected } = graph({ metadata });
+    const runtime = {
+      'org.opencontainers.image.version': 'latest',
+      'io.github.actions.run.url': source + '/actions/runs/1234',
+    };
+    const matching = graph({ metadata, runtime });
+    await expect(
+      matching.registry.verify({ ...matching.selected, version: 'latest' }),
+    ).resolves.toEqual(matching.platforms);
+    const mismatch = graph({
+      metadata,
+      runtime: { ...runtime, 'io.github.actions.run.url': source + '/actions/runs/4567' },
+    });
+    await expect(
+      mismatch.registry.verify({ ...mismatch.selected, version: 'latest' }),
+    ).rejects.toThrow('Config build run mismatch');
+    const raw = resources.get('manifests/' + selected.digest)!;
+    resources.set('manifests/sha-' + revision, raw);
+    expect(await registry.mainIndex('sha-' + revision)).toMatchObject({
+      runId: '1234',
+      runNumber: '104',
+      revision,
+      digest: selected.digest,
+    });
+    const wrong = 'sha-' + 'b'.repeat(40);
+    resources.set('manifests/' + wrong, raw);
+    await expect(registry.mainIndex(wrong)).rejects.toThrow('Wrong main SHA tag');
+    await expect(registry.mainIndex('sha-abc')).rejects.toThrow();
+    for (const url of [
+      'https://github.com/other/repo/actions/runs/1234',
+      source + '/actions/runs/01',
+      source + '/actions/runs/1/jobs',
+    ]) {
+      const bad = graph({ metadata: { ...metadata, 'io.github.actions.run.url': url } });
+      await expect(bad.registry.mainIndex(bad.selected.digest)).rejects.toThrow('run URL');
+    }
+  });
+
+  it('reserves a verified stable alias and finds the separate main build on retry', async () => {
+    const { registry, resources } = graph();
+    const primary = 'sha-' + revision;
+    const fallback = 'main-' + primary;
+    expect(await registry.mainTag(revision)).toEqual({ tag: primary, index: null });
+    const stable = resources.get('manifests/' + version)!;
+    resources.set('manifests/' + primary, stable);
+    expect(await registry.mainTag(revision)).toEqual({ tag: fallback, index: null });
+    const metadata = {
+      'org.opencontainers.image.version': 'latest',
+      'io.github.actions.run.number': '104',
+      'io.github.actions.run.url': source + '/actions/runs/1234',
+    };
+    const main = graph({ metadata, runtime: metadata });
+    const raw = main.resources.get('manifests/' + main.selected.digest)!;
+    resources.set('manifests/' + fallback, raw);
+    const index = {
+      version: 'latest',
+      digest: main.selected.digest,
+      revision,
+      runNumber: '104',
+      runId: '1234',
+    };
+    expect(await registry.mainTag(revision)).toEqual({ tag: fallback, index });
+    expect(resources.get('manifests/' + primary)).toBe(stable);
+    resources.set('manifests/' + primary, raw);
+    expect(await registry.mainTag(revision)).toEqual({ tag: primary, index });
+  });
+
+  it('rejects unverified stable aliases and conflicting fallback identities', async () => {
+    const primary = 'manifests/sha-' + revision;
+    const fallback = 'manifests/main-sha-' + revision;
+    const exact = 'manifests/' + version;
+    const { registry, resources } = graph();
+    const stable = resources.get(exact)!;
+    resources.set(primary, stable);
+    resources.delete(exact);
+    await expect(registry.mainTag(revision)).rejects.toThrow('Conflicting exact release tag');
+    resources.set(exact, stable + ' ');
+    await expect(registry.mainTag(revision)).rejects.toThrow('Conflicting exact release tag');
+    resources.set(exact, stable);
+    resources.set(fallback, stable);
+    await expect(registry.mainTag(revision)).rejects.toThrow('Invalid image version');
+    const wrong = graph({
+      metadata: {
+        'org.opencontainers.image.version': 'latest',
+        'org.opencontainers.image.revision': 'b'.repeat(40),
+      },
+    });
+    resources.set(fallback, wrong.resources.get(exact)!);
+    await expect(registry.mainTag(revision)).rejects.toThrow('Wrong main SHA tag');
+    resources.set('manifests/sha-' + 'b'.repeat(40), stable);
+    await expect(registry.mainTag('b'.repeat(40))).rejects.toThrow('Wrong stable SHA tag');
+    const broken = graph({ omit: spdx });
+    broken.resources.set(primary, broken.resources.get(exact)!);
+    await expect(broken.registry.mainTag(revision)).rejects.toThrow(/SBOM/);
+    const forged = graph({
+      metadata: { 'org.opencontainers.image.source': 'https://example.org' },
+    });
+    forged.resources.set(primary, forged.resources.get(exact)!);
+    await expect(forged.registry.mainTag(revision)).rejects.toThrow('Image source mismatch');
+  });
+
   it('accepts a prior main index without ordering metadata and rejects invalid ordering metadata', async () => {
     const labels = { 'org.opencontainers.image.version': 'latest' };
     const old = graph({ metadata: labels });

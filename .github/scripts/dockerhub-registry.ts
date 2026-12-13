@@ -158,6 +158,7 @@ export const runNumberPattern = /^[1-9]\d*$/;
 export interface MainIndex extends Identity {
   version: 'latest';
   runNumber: string | undefined;
+  runId?: string;
 }
 
 function imageLabels(value: unknown, main = false) {
@@ -439,10 +440,38 @@ export class PublicRegistry {
     return (await this.findIndex('latest'))?.digest ?? null;
   }
 
+  // Stable alias repair can win the writer lock before the main build.
+  // Only a fully verified exact release can reserve the shared SHA tag.
+  async mainTag(revision: string) {
+    assert(revisionPattern.test(revision), 'Expected a full main revision');
+    const tag = `sha-${revision}`;
+    const index = await this.findIndex(tag);
+    if (!index) return { tag, index: null };
+    const labels = object(index.json['annotations']);
+    if (labels['org.opencontainers.image.version'] === 'latest')
+      return { tag, index: this.parseMainIndex(tag, index) };
+
+    const release = { ...imageLabels(labels), digest: index.digest };
+    assert.equal(release.revision, revision, 'Wrong stable SHA tag');
+    assert.deepEqual(await this.tag(release.version), release, 'Conflicting exact release tag');
+    await this.verify(release);
+    const fallback = `main-${tag}`;
+    return { tag: fallback, index: await this.mainIndex(fallback) };
+  }
+
   async mainIndex(ref: string): Promise<MainIndex | null> {
-    assert(ref === 'latest' || digestPattern.test(ref), 'Expected latest or a pinned main digest');
+    assert(
+      ref === 'latest' || digestPattern.test(ref) || /^(?:main-)?sha-[a-f0-9]{40}$/.test(ref),
+      'Expected latest, a full main SHA tag or a pinned digest',
+    );
     const index = await this.findIndex(ref);
-    if (index === null) return null;
+    return index && this.parseMainIndex(ref, index);
+  }
+
+  private parseMainIndex(
+    ref: string,
+    index: { digest: string; json: Record<string, unknown> },
+  ): MainIndex {
     const annotations = object(index.json['annotations']);
     const { revision } = imageLabels(annotations, true);
     const runNumber = annotations['io.github.actions.run.number'];
@@ -451,7 +480,21 @@ export class PublicRegistry {
         (typeof runNumber === 'string' && runNumberPattern.test(runNumber)),
       'Invalid main workflow run number',
     );
-    return { version: 'latest', digest: index.digest, revision, runNumber };
+    if (ref.includes('sha-'))
+      assert.equal(ref.replace(/^main-/, ''), `sha-${revision}`, 'Wrong main SHA tag');
+    const url = annotations['io.github.actions.run.url'];
+    let runId: string | undefined;
+    if (url !== undefined) {
+      const prefix = `https://github.com/${repository}/actions/runs/`;
+      assert(
+        typeof url === 'string' &&
+          url.startsWith(prefix) &&
+          runNumberPattern.test(url.slice(prefix.length)),
+        'Invalid main workflow run URL',
+      );
+      runId = url.slice(prefix.length);
+    }
+    return { version: 'latest', digest: index.digest, revision, runNumber, runId };
   }
 
   // Early GHCR tags used a leading v and stored identity only in each platform config.
@@ -479,13 +522,18 @@ export class PublicRegistry {
     const { digest, json } = await this.rawIndex(expected.digest);
     const identity = { ...imageLabels(json['annotations'], expected.version === 'latest'), digest };
     assert.deepEqual(identity, expected, 'Index differs from selected image');
-    return this.verifyManifests(expected, objects(json['manifests']));
+    const builder =
+      expected.version === 'latest'
+        ? object(json['annotations'])['io.github.actions.run.url']
+        : undefined;
+    return this.verifyManifests(expected, objects(json['manifests']), undefined, builder);
   }
 
   private async verifyManifests(
     expected: Identity,
     manifests: Record<string, unknown>[],
     history?: { sourceTag: string; requireSbom: boolean },
+    builder?: unknown,
   ): Promise<Record<string, string>> {
     const requireSbom = history?.requireSbom ?? true;
     const platforms: Record<string, string> = {};
@@ -503,6 +551,10 @@ export class PublicRegistry {
       const target = attestationTarget(item, json, manifests);
       if (target === undefined) {
         const arch = runtimeArchitecture(item, image, expected, history?.sourceTag);
+        if (builder !== undefined) {
+          const labels = object(object(image['config'])['Labels']);
+          assert.equal(labels['io.github.actions.run.url'], builder, 'Config build run mismatch');
+        }
         assert(!(arch in platforms), 'Duplicate runtime platform');
         platforms[arch] = desc.digest;
       } else if (!evidence.has(target)) {

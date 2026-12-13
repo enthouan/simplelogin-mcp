@@ -199,8 +199,11 @@ describe('Main container publication workflow', () => {
   it('builds the commit tag and hands off only the digest and revision from public GHCR promotion', async () => {
     const source = await readFile(new URL('release.yml', workflowsDirectory), 'utf8');
     const release = parseDocument(source).toJS() as {
+      on: { workflow_dispatch: { inputs: object }; push: object };
       jobs: {
+        'release-policy': { if: string };
         docker: {
+          env: Record<string, string>;
           steps: {
             id?: string;
             if?: string;
@@ -214,9 +217,25 @@ describe('Main container publication workflow', () => {
       };
     };
     const { docker, dockerhub } = release.jobs;
+    expect(release.on.push).toEqual({ branches: ['main'], tags: ['v*.*.*'] });
+    expect(release.on.workflow_dispatch.inputs).toEqual({
+      revision: expect.objectContaining({ type: 'string', required: true }) as object,
+    });
+    const guard = release.jobs['release-policy'].if;
+    expect(guard).toContain("github.repository == 'enthouan/simplelogin-mcp'");
+    expect(guard).toContain("github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')");
+    expect(guard).toContain("github.event_name == 'workflow_dispatch'");
+    expect(guard).toContain("github.ref == 'refs/heads/main' && github.ref_protected");
+    expect(guard).toContain(
+      "github.workflow_ref == 'enthouan/simplelogin-mcp/.github/workflows/release.yml@refs/heads/main'",
+    );
+    expect(docker.env['RELEASE_COMMIT']).toBe('${{ needs.release-policy.outputs.revision }}');
+    expect(docker.env['DISPATCH_REVISION']).toBe('${{ github.event.inputs.revision }}');
     const meta = docker.steps.find((step) => step.id === 'meta');
     expect(meta?.with?.['flavor']).toBe('latest=false\n');
-    expect(meta?.with?.['tags']).toContain('type=sha,format=long,enable={{is_default_branch}}');
+    expect(meta?.with?.['tags']).toContain(
+      'type=raw,value=sha-${{ env.RELEASE_COMMIT }},enable={{is_default_branch}}',
+    );
     expect(meta?.with?.['tags']).not.toContain('value=latest');
     expect(meta?.with?.['labels']).toContain('org.opencontainers.image.version=latest');
     expect(meta?.with?.['annotations']).toContain('org.opencontainers.image.version=latest');
@@ -225,11 +244,39 @@ describe('Main container publication workflow', () => {
     );
     const build = docker.steps.findIndex((step) => step.id === 'build');
     const promotion = docker.steps.findIndex((step) => step.id === 'main-latest');
-    expect(build).toBeGreaterThanOrEqual(0);
+    const prior = docker.steps.findIndex((step) => step.id === 'prior');
+    const sourceCheckout = docker.steps.findIndex((step) =>
+      step.run?.includes('git worktree add --detach "$RUNNER_TEMP/main-source" "$RELEASE_COMMIT"'),
+    );
+    expect(prior).toBeGreaterThanOrEqual(0);
+    expect(sourceCheckout).toBeGreaterThan(prior);
+    expect(build).toBeGreaterThan(sourceCheckout);
+    expect(docker.steps[build]?.with?.['context']).toContain(
+      "format('{0}/main-source', runner.temp)",
+    );
+    expect(docker.steps[build]?.if).toContain('!steps.prior.outputs.digest');
+    expect(docker.steps[build]?.with?.['tags']).toBe(
+      "${{ startsWith(github.ref, 'refs/tags/') && steps.meta.outputs.tags || steps.prior.outputs.build-tag }}",
+    );
+    for (const key of ['labels', 'annotations'])
+      expect(meta?.with?.[key]).toContain(
+        'org.opencontainers.image.revision=${{ env.RELEASE_COMMIT }}',
+      );
+    expect(source).toContain(
+      'Built main ${{ env.RELEASE_COMMIT }} at ${{ steps.build.outputs.digest }}',
+    );
+    expect(dockerhub.if).toContain("github.event_name == 'workflow_dispatch'");
+    expect(dockerhub.if).toContain(
+      "github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')",
+    );
     expect(promotion).toBeGreaterThan(build);
     expect(docker.steps[promotion]).toMatchObject({
       if: "github.repository == 'enthouan/simplelogin-mcp' && github.ref == 'refs/heads/main' && github.ref_protected",
-      env: { RELEASE_IMAGE_DIGEST: '${{ steps.build.outputs.digest }}' },
+      env: {
+        RELEASE_IMAGE_DIGEST: '${{ steps.prior.outputs.digest || steps.build.outputs.digest }}',
+        BUILD_ID: '${{ steps.prior.outputs.build-id || github.run_id }}',
+        BUILD_NUMBER: '${{ steps.prior.outputs.build-number || github.run_number }}',
+      },
       run: 'node .github/scripts/dockerhub-main.ts promote',
     });
     expect(docker.outputs['main-digest']).toBe('${{ steps.main-latest.outputs.digest }}');

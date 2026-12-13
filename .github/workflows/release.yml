@@ -2,6 +2,12 @@ name: release
 
 # Publish main builds and exact releases to both registries. Stable tags also publish MCP Registry metadata.
 on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: Full commit SHA on protected main to publish or recover
+        type: string
+        required: true
   push:
     branches: [main]
     tags: ['v*.*.*']
@@ -11,12 +17,18 @@ permissions:
 
 jobs:
   release-policy:
+    if: >-
+      github.repository == 'enthouan/simplelogin-mcp' &&
+      ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) ||
+      ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.workflow_ref == 'enthouan/simplelogin-mcp/.github/workflows/release.yml@refs/heads/main'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
     outputs:
-      revision: ${{ steps.policy.outputs.revision }}
+      revision: ${{ steps.policy.outputs.revision || steps.main.outputs.revision }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -28,6 +40,14 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
+
+      - name: Select a protected main revision before granting package write
+        id: main
+        if: github.ref == 'refs/heads/main'
+        env:
+          RELEASE_COMMIT: ${{ github.event_name == 'push' && github.sha || inputs.revision }}
+          DISPATCH_REVISION: ${{ github.event.inputs.revision }}
+        run: node .github/scripts/dockerhub-main.ts policy
 
       - name: Validate release metadata and annotated tag on protected main
         id: policy
@@ -48,14 +68,18 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+      actions: read
       packages: write
     outputs:
       digest: ${{ startsWith(github.ref, 'refs/tags/') && (steps.existing.outputs.digest || steps.build.outputs.digest) || '' }}
       revision: ${{ needs.release-policy.outputs.revision }}
       main-digest: ${{ steps.main-latest.outputs.digest }}
       main-revision: ${{ steps.main-latest.outputs.revision }}
+      build-id: ${{ steps.main-latest.outputs.build-id }}
+      build-number: ${{ steps.main-latest.outputs.build-number }}
     env:
-      RELEASE_COMMIT: ${{ needs.release-policy.outputs.revision || github.sha }}
+      DISPATCH_REVISION: ${{ github.event.inputs.revision }}
+      RELEASE_COMMIT: ${{ needs.release-policy.outputs.revision }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -68,7 +92,23 @@ jobs:
         with:
           node-version: 24
 
+      - name: Check for a prior main build under the writer lock
+        id: prior
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/dockerhub-main.ts prepare
+
+      # Keep publishing code at the workflow commit, even for older source revisions.
+      - name: Check out the validated image source separately
+        if: github.ref == 'refs/heads/main' && !steps.prior.outputs.digest
+        run: |
+          set -euo pipefail
+          git worktree add --detach "$RUNNER_TEMP/main-source" "$RELEASE_COMMIT"
+          test "$(git -C "$RUNNER_TEMP/main-source" rev-parse HEAD)" = "$RELEASE_COMMIT"
+
       - name: Set up QEMU
+        if: ${{ !steps.prior.outputs.digest }}
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 
       - name: Set up Buildx
@@ -102,7 +142,7 @@ jobs:
           flavor: |
             latest=false
           tags: |
-            type=sha,format=long,enable={{is_default_branch}}
+            type=raw,value=sha-${{ env.RELEASE_COMMIT }},enable={{is_default_branch}}
             type=semver,pattern={{version}}
           labels: |
             ${{ github.ref == 'refs/heads/main' && 'org.opencontainers.image.version=latest' || '' }}
@@ -126,25 +166,34 @@ jobs:
 
       - name: Build and push
         id: build
-        if: steps.existing.outputs.exists != 'true'
+        if: steps.existing.outputs.exists != 'true' && !steps.prior.outputs.digest
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
-          context: .
+          context: ${{ github.ref == 'refs/heads/main' && format('{0}/main-source', runner.temp) || '.' }}
           platforms: linux/amd64,linux/arm64
           push: true
           provenance: mode=max
           sbom: true
-          tags: ${{ steps.meta.outputs.tags }}
+          tags: ${{ startsWith(github.ref, 'refs/tags/') && steps.meta.outputs.tags || steps.prior.outputs.build-tag }}
           labels: ${{ steps.meta.outputs.labels }}
           annotations: ${{ steps.meta.outputs.annotations }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      # Actions keeps this step on the original run, independently of mutable registry tags.
+      - name: Built main ${{ env.RELEASE_COMMIT }} at ${{ steps.build.outputs.digest }}
+        if: github.ref == 'refs/heads/main' && steps.build.outputs.digest != ''
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: echo "Built main $RELEASE_COMMIT at $DIGEST" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Promote the verified current main index to GHCR latest
         id: main-latest
         if: github.repository == 'enthouan/simplelogin-mcp' && github.ref == 'refs/heads/main' && github.ref_protected
         env:
-          RELEASE_IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+          RELEASE_IMAGE_DIGEST: ${{ steps.prior.outputs.digest || steps.build.outputs.digest }}
+          BUILD_ID: ${{ steps.prior.outputs.build-id || github.run_id }}
+          BUILD_NUMBER: ${{ steps.prior.outputs.build-number || github.run_number }}
         run: node .github/scripts/dockerhub-main.ts promote
 
       - name: Verify the public release image and trust metadata
@@ -229,10 +278,10 @@ jobs:
     needs: docker
     if: >-
       github.repository == 'enthouan/simplelogin-mcp' &&
-      github.event_name == 'push' &&
-      ((github.ref == 'refs/heads/main' && needs.docker.outputs.main-digest != '' &&
-      needs.docker.outputs.main-revision != '') ||
-      (startsWith(github.ref, 'refs/tags/v') &&
+      (((github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      needs.docker.outputs.main-digest != '' && needs.docker.outputs.main-revision != '') ||
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') &&
       !contains(github.ref_name, '-') && !contains(github.ref_name, '+')))
     permissions:
       contents: read
@@ -242,6 +291,8 @@ jobs:
       DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
     with:
       main-latest: ${{ github.ref == 'refs/heads/main' }}
+      build-id: ${{ needs.docker.outputs.build-id }}
+      build-number: ${{ needs.docker.outputs.build-number }}
       tag: ${{ github.ref_name }}
       revision: ${{ needs.docker.outputs.main-revision || needs.docker.outputs.revision }}
       digest: ${{ needs.docker.outputs.main-digest || needs.docker.outputs.digest }}

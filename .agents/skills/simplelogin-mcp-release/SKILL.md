@@ -20,9 +20,10 @@ tag, GitHub Release, container publication, or roadmap housekeeping steps.
 - Stable release tags also publish the committed `server.json` to the official MCP Registry after
   Docker succeeds. This normal automated publication is covered by the same release approval.
   The Registry job uses GitHub Actions OIDC; do not start a device login or add a publishing secret.
-- The `dockerhub` environment requires review for main mirrors and exact releases. Confirm namespace
-  ownership and environment setup, then review the digest, ref and intended tag before approving the
-  job that receives the publisher credentials. Overview publication and historical
+- Keep the `dockerhub` reviewer until the separately authorized
+  [unattended publishing cutover](../../../docs/dockerhub.md#activate-unattended-publishing).
+  Confirm namespace ownership and environment setup. Review the digest, ref and intended tag before
+  approving any protected job. Overview publication and historical
   backfills each require explicit approval. Follow [the Docker Hub publishing runbook](../../../docs/dockerhub.md).
 - Use branch names like `release-v0.3.0`; the branch name intentionally includes `v` to match
   the tag and PR title.
@@ -218,7 +219,8 @@ git push origin vX.Y.Z
 ```
 
 Watch release workflows for both the merged `main` push and the tag push. The main workflow
-publishes `sha-<full-main-sha>` to GHCR and promotes the current verified build to `latest` on
+publishes `sha-<full-main-sha>` to GHCR (or `main-sha-<full-main-sha>` when the stable release
+already owns the alias) and promotes the current verified build to `latest` on
 both registries. The tag workflow publishes `X.Y.Z`, moving minor `X.Y` and
 `sha-<full-main-sha>` on GHCR and the exact `X.Y.Z` on Docker Hub.
 
@@ -234,10 +236,11 @@ gh run view <tag-release-run-id> --repo enthouan/simplelogin-mcp --json jobs \
 Report the main run's `dockerhub / latest` alongside the promoted digest and revision, and the tag
 run's `dockerhub / preview` and `dockerhub / publish` alongside the exact tag digest. When Docker
 Hub fails or waits for approval, continue the primary release after its jobs and read-backs pass.
-Retry the main mirror while GHCR `latest` still serves its source digest. For an exact release,
-retry `dockerhub / publish` by job ID or dispatch `dockerhub.yml` on protected `main` with the
-selected tag, commit and verified digest. Record each authorized copy, its public index and platform
-digests, original attestations and native offline discovery. [Docker Hub recovery](../../../docs/dockerhub.md#retry-an-interrupted-copy)
+Never rerun pre-guard writers. Retry a guarded main mirror while GHCR `latest` still serves its
+source digest. For an exact release, retry the guarded tag run's `dockerhub / publish` by job ID
+or use a [reviewed recovery window](../../../docs/dockerhub.md#open-a-manual-recovery-window)
+for direct writes from protected `main`, including `include_history`. Record each authorized copy,
+its public index and platform digests, original attestations and native offline discovery. [Docker Hub recovery](../../../docs/dockerhub.md#retry-an-interrupted-copy)
 Closed issue #153 documents the original backfill, verified retry and public overview.
 [Backfill evidence](https://github.com/enthouan/simplelogin-mcp/issues/153#issuecomment-7149641781)
 The manual `include_history` option is scoped to the 13 pinned originals through v1.0.2 and
