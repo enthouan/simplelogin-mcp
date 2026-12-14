@@ -230,9 +230,9 @@ self-hosted instances.
 ## Connecting a client
 
 Use the maintained [client setup recipes](https://simplelogin-mcp.com/getting-started/clients/) for
-Codex, Claude Code, Claude Desktop, VS Code, and OpenCode. The
-[compatibility page](https://simplelogin-mcp.com/getting-started/compatibility/) records the scope
-and limitations of current evidence.
+Codex, Claude Code, Claude Desktop, VS Code, and OpenCode. For other clients, check the
+[transport requirements](https://simplelogin-mcp.com/getting-started/compatibility/) for local
+stdio, authenticated Streamable HTTP, and browser access.
 
 Connect the client and compare the names returned by `tools/list` with the configured selection.
 Discovery requires no call to SimpleLogin. To verify API access as well, you can run

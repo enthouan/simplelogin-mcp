@@ -1,45 +1,24 @@
 ---
 title: Client compatibility
-description: Compatibility routes and the evidence currently available for each MCP client setup.
+description: Choose local stdio or Streamable HTTP based on how your MCP client launches processes, reaches the server, and sends credentials.
 ---
 
-import { Badge } from '@astrojs/starlight/components';
+<span id="review-levels" aria-hidden="true" />
+If your MCP client can launch a process on this machine, start with [local stdio](../stdio/). If the
+server runs independently, use [Streamable HTTP](../http/) or [Docker Compose](../docker/). A remote
+client needs a reachable HTTPS URL. Its own `127.0.0.1` points back to the client.
 
-Compatibility claims are separated from setup instructions here. The configuration recipes remain
-available even when a current, reproducible client test has not been retained. A route marked
-**Not retested** or **Unavailable** is not represented as a live interoperability result.
+## Find your client
 
-## Review levels
+<span id="named-client-matrix" aria-hidden="true" />
+Open the [client setup guide](../clients/) for the build steps and private credential setup, then
+jump to [Codex](../clients/#codex), [Claude Code](../clients/#claude-code), [Claude
+Desktop](../clients/#claude-desktop), [VS Code](../clients/#vs-code), or
+[OpenCode](../clients/#opencode).
 
-| Level                      | Meaning                                                                                                                                                                                          |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Protocol implemented**   | The server implements the transport with the official MCP SDK and the repository contains transport, configuration, authentication, and origin checks. This is not a named-client certification. |
-| **Configuration reviewed** | The setup shape was checked against the client's published configuration documentation and this server's runtime requirements. It has not been represented as a live interoperability test.      |
-| **Client tested**          | The documented route connected to simplelogin-mcp, discovered the expected tool catalog, and completed the standard read-only account-usage check. This is point-in-time evidence.               |
-| **Not retested**           | The client or route is available, but the current release candidate has not completed the full retained-evidence check. No current connection, discovery, or account-read result is claimed.     |
-| **Unavailable**            | The client or route was not available for the current release-candidate audit. It was not tested.                                                                                                |
-
-## Named-client matrix
-
-<div className="compatibility-matrix">
-
-| MCP client     | Documented route               | Current evidence                                                                                                                                         | Evidence scope                                                                                                             |
-| -------------- | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| Codex          | Local stdio                    | <Badge text="Not retested" aria-label="Not retested" title="Not retested" variant="caution" size="small" style={{ whiteSpace: 'nowrap' }} />             | Installed during the release-candidate audit, but not reconnected to the exact candidate. No current result is claimed.    |
-| Claude Code    | Local stdio                    | <Badge text="Not retested" aria-label="Not retested" title="Not retested" variant="caution" size="small" style={{ whiteSpace: 'nowrap' }} />             | Installed during the release-candidate audit, but not reconnected to the exact candidate. No current result is claimed.    |
-| Claude Desktop | Local stdio                    | <Badge text="Not retested" aria-label="Not retested" title="Not retested" variant="caution" size="small" style={{ whiteSpace: 'nowrap' }} />             | Installed during the release-candidate audit, but not restarted against the exact candidate. No current result is claimed. |
-| VS Code        | Local stdio                    | <Badge text="Not retested" aria-label="Not retested" title="Not retested" variant="caution" size="small" style={{ whiteSpace: 'nowrap' }} />             | Installed but not configured for this server during the release-candidate audit. No current result is claimed.             |
-| OpenCode       | Local stdio                    | <Badge text="Unavailable" aria-label="Client unavailable" title="Client unavailable" variant="note" size="small" style={{ whiteSpace: 'nowrap' }} />     | No OpenCode installation was available during the release-candidate audit, so this route was not tested.                   |
-| Generic MCP    | Local stdio or Streamable HTTP | <Badge text="Implemented" aria-label="Protocol implemented" title="Protocol implemented" variant="note" size="small" style={{ whiteSpace: 'nowrap' }} /> | Compatibility depends on the host supporting the selected transport and, for protected HTTP, a custom bearer header.       |
-
-</div>
-
-Earlier maintainer checks did not retain exact client version, platform, date, or server commit, so
-they are not carried forward as current test claims. The Streamable HTTP examples remain
-documentation-reviewed routes.
-
-Use [Client setup](../clients/) for the documented recipes. If a client's configuration format changes,
-its current documentation remains authoritative.
+For Claude Desktop's manual local configuration, use stdio. That configuration has no documented
+field for a custom bearer header. If another client cannot send the header, use stdio or choose a
+client with header support. Keep authentication enabled on a network listener.
 
 ## Transport requirements
 
@@ -73,14 +52,14 @@ Browser clients have an additional deployment requirement. The server checks `Or
 same-origin deployment or a reverse proxy that handles CORS, then add the exact browser origin to
 `MCP_ALLOWED_ORIGINS` when it is not loopback.
 
-## Evidence required for a Tested row
+## Check the connection
 
-For each row marked **Tested**, retain a sanitized record of:
+<span id="evidence-required-for-a-tested-row" aria-hidden="true" />
+[Connect and list the tools](../clients/#verify-the-connection-safely) before making a call. Compare
+`tools/list` with the server's [tool selection](../../reference/configuration/#tool-selection). An
+empty list can be intentional. If enabled,
+[`account_get_stats`](../../reference/tools/#account_get_stats) checks API access with a read-only
+request.
 
-1. the exact client version, platform, architecture, and test date;
-2. the transport and exact committed simplelogin-mcp server SHA;
-3. a successful MCP connection and discovery of the complete 27-tool catalog; and
-4. a successful read-only `account_get_stats` call without retaining account counts or data.
-
-Never include credentials, private configuration, account data, or screenshots containing unrelated
-servers in the evidence.
+For a failed connection, check [startup events](../../guides/operations/#startup-events) and
+[troubleshoot the transport](../../guides/troubleshooting/). Keep credentials and account details private.

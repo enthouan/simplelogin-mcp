@@ -1,4 +1,6 @@
 import { expect, it } from 'vitest';
+import { z } from 'zod';
+import { describeInput } from '../../website/src/data/catalog.js';
 import { TOOL_CATALOG, TOOL_NAMES, loadRegisteredToolMetadata } from '../../src/tools/catalog.js';
 import { CLIENT_SETUPS } from '../../website/src/data/clients.js';
 import { REPOSITORY_URL } from '../../website/src/data/repository.js';
@@ -67,7 +69,7 @@ export function registerCatalogAndRuntimeContracts(): void {
     expect(toolsHtml).toContain('data-catalog-behavior');
     expect(toolsHtml).toContain('Read only');
     expect(toolsHtml).toContain('Writes data');
-    expect(toolsHtml).toContain('Destructive');
+    expect(toolsHtml).toContain('Potentially destructive');
     expect(toolsHtml).toContain('Example prompt:');
     expect(toolsHtml).toContain('Inputs');
     expect(toolsHtml).toContain('Required');
@@ -87,6 +89,60 @@ export function registerCatalogAndRuntimeContracts(): void {
       const renderedDescription = cards[index]![2]!.trim();
       expect(decodeHtml(renderedDescription), name).toBe(registered.get(name)?.description);
     }
+  });
+
+  it('shows each tool’s registered behavior, fields, bounds and output on its own card', async () => {
+    const registered = await loadRegisteredToolMetadata();
+    expect([...registered.keys()]).toEqual(TOOL_NAMES);
+    const cards = toolsHtml.split('data-tool-name="').slice(1);
+    for (const [index, tool] of TOOL_CATALOG.entries()) {
+      const { annotations, inputs, inputSchema } = registered.get(tool.name)!;
+      const card = decodeHtml(cards[index]!.split('</li>')[0]!);
+      expect(card.startsWith(`${tool.name}"`)).toBe(true);
+      expect(card).toContain(`href="#${tool.name}"`);
+      expect(card).toContain(`>${tool.summary}</p>`);
+      expect(card).toContain(`>${tool.bounds}</dd>`);
+      expect(card).toContain(`>${tool.output}</code>`);
+      expect(card).toContain(annotations.readOnlyHint ? '>Read only<' : '>Writes data<');
+      expect(card).toContain(annotations.idempotentHint ? '>Idempotent<' : '>Not idempotent<');
+      expect(card.includes('>Potentially destructive<')).toBe(annotations.destructiveHint);
+      expect(card.includes('Repeating the call:')).toBe(!annotations.idempotentHint);
+      expect(card).toContain(`data-read-only="${annotations.readOnlyHint}"`);
+      expect(card).toContain(`data-destructive="${annotations.destructiveHint}"`);
+
+      const fields = card.split('data-input-name="').slice(1);
+      expect(fields.map((field) => field.split('"')[0])).toEqual(Object.keys(inputSchema));
+      if (inputs.length === 0) expect(card).toContain('This tool takes no input arguments.');
+      for (const [i, input] of inputs.entries()) {
+        const field = fields[i]!.split('</div>')[0]!;
+        expect(field).toContain(`>${input.name}</code>`);
+        expect(field).toContain(input.required ? '>Required field<' : '>Optional field<');
+        expect(field).toContain(`>${input.description}</dd>`);
+        expect(field).toContain(`>${describeInput(inputSchema[input.name]!)}</dd>`);
+      }
+    }
+  });
+
+  it('summarizes input constraints without dumping validation internals', () => {
+    for (const detail of [
+      'integer · at least 0',
+      'integer · 1–500',
+      'string · at least 1 character',
+      'array of integers · at least 1 item',
+      'array of integers · 1–20 items',
+      'string · email',
+      'boolean · must be true',
+      'string or null',
+      'string · one of enabled, disabled, pinned',
+      'string · one of AT, A, NAME_ONLY, AT_ONLY, NO_NAME',
+      'Defaults to the account setting.',
+      'Defaults to 0.',
+      'defaults to 100.',
+    ])
+      expect(toolsHtml).toContain(detail);
+    expect(toolsHtml).not.toMatch(/9007199254740991|additionalProperties|\$schema/);
+    expect(describeInput(z.boolean().default(false))).toBe('boolean · default false');
+    expect(describeInput(z.number().int().default(0))).toBe('integer · default 0');
   });
 
   it('renders API coverage from the canonical repository document', async () => {
@@ -123,15 +179,7 @@ export function registerCatalogAndRuntimeContracts(): void {
     expect(apiCoverageHtml).toContain(`href="${REPOSITORY_URL}/tree/main/src/tools"`);
   });
 
-  it('prevents the enhanced tool catalog form from submitting', async () => {
-    const catalogSource = await readRepoFile('website/src/components/ToolCatalog.astro');
-
-    expect(catalogSource).toContain(
-      "controls.addEventListener('submit', (event) => event.preventDefault())",
-    );
-  });
-
-  it('ships the tested OpenCode stdio setup using an environment reference', () => {
+  it('ships the OpenCode stdio setup using an environment reference', () => {
     const openCode = CLIENT_SETUPS.find((client) => client.key === 'opencode');
 
     expect(openCode).toBeDefined();
@@ -152,8 +200,7 @@ export function registerCatalogAndRuntimeContracts(): void {
       },
     });
     expect(openCode.docsUrl).toBe('https://opencode.ai/v2/docs/mcp-servers');
-    expect(openCode.secretNote).toContain('Configuration guidance is not a live interoperability');
-    expect(openCode.secretNote).toContain('compatibility matrix for current evidence');
+    expect(openCode.secretNote).toContain('Keep the environment that supplies SL_API_KEY private');
 
     const httpConfig = JSON.parse(openCode.http.code) as {
       mcp: { servers: { simplelogin: unknown } };
@@ -168,7 +215,7 @@ export function registerCatalogAndRuntimeContracts(): void {
     });
   });
 
-  it('keeps the tested Codex stdio setup free of a stored API key', () => {
+  it('keeps the Codex stdio setup free of a stored API key', () => {
     const codex = CLIENT_SETUPS.find((client) => client.key === 'codex');
 
     expect(codex).toBeDefined();

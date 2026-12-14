@@ -7,14 +7,9 @@ import { Aside, Code, Steps } from '@astrojs/starlight/components';
 import ClientRecipe from '../../../components/ClientRecipe.astro';
 import VerifySetup from '../../../components/VerifySetup.astro';
 
-This is the detailed client setup guide. Choose one transport, keep credentials out of source
-control, and then follow the complete section for the client you already use.
-
-<Aside type="note" title="Client configuration recipes">
-  These recipes describe the expected configuration shape. They do not by themselves prove a live
-  connection, tool discovery, or an account read. See the [compatibility matrix](../compatibility/)
-  for the current retained evidence and unavailable routes.
-</Aside>
+Choose a transport and prepare the server once, then jump to your client's recipe. For other
+clients, check the [transport requirements](../compatibility/#transport-requirements), including
+browser access and bearer headers.
 
 ## Choose a transport
 
@@ -110,6 +105,6 @@ all its clients.
 
 - Use [Troubleshooting](../../guides/troubleshooting/) for startup, configuration, authentication, and
   upstream API failures.
-- Use [Client compatibility](../compatibility/) to review current evidence, unavailable routes, and
-  transport requirements.
+- Check [startup events](../../guides/operations/#startup-events) if the server fails to start.
+- Compare the [tool catalog](../../reference/tools/) with the selection on your server.
 - Review [Security & Data](../../guides/security/) before widening the HTTP network boundary.

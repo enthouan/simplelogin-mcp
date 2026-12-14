@@ -34,6 +34,8 @@ export interface ToolInputArgument {
 
 export interface RegisteredToolMetadata {
   description: string;
+  annotations: ToolAnnotations;
+  inputSchema: Readonly<Record<string, ZodType>>;
   inputs: readonly ToolInputArgument[];
 }
 
@@ -331,13 +333,8 @@ export async function loadRegisteredToolMetadata(): Promise<
       name: string,
       options: {
         description?: string;
-        inputSchema?: Record<
-          string,
-          {
-            description?: string;
-            safeParse(value: unknown): { success: boolean };
-          }
-        >;
+        annotations?: ToolAnnotations;
+        inputSchema?: Record<string, ZodType>;
       },
     ): void {
       if (metadataByName.has(name)) throw new Error(`Duplicate registered tool: ${name}`);
@@ -345,7 +342,10 @@ export async function loadRegisteredToolMetadata(): Promise<
       const toolDescription = options.description?.trim();
       if (!toolDescription) throw new Error(`Missing registered tool description: ${name}`);
 
-      const inputs = Object.entries(options.inputSchema ?? {}).map(([inputName, schema]) => {
+      if (!options.annotations) throw new Error(`Missing registered tool annotations: ${name}`);
+
+      const inputSchema = options.inputSchema ?? {};
+      const inputs = Object.entries(inputSchema).map(([inputName, schema]) => {
         const description = schema.description?.trim();
         if (!description) throw new Error(`Missing input description: ${name}.${inputName}`);
 
@@ -355,7 +355,12 @@ export async function loadRegisteredToolMetadata(): Promise<
           description,
         };
       });
-      metadataByName.set(name, { description: toolDescription, inputs });
+      metadataByName.set(name, {
+        description: toolDescription,
+        annotations: options.annotations,
+        inputSchema,
+        inputs,
+      });
     },
   };
 

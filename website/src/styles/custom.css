@@ -77,8 +77,8 @@ html[data-has-hero] .card-grid:first-of-type > .card:first-child {
   --client-card-icon: var(--client-icon-opencode);
 }
 
-.sl-link-card a[data-client-icon='evidence'] {
-  --client-card-icon: var(--client-icon-evidence);
+.sl-link-card a[data-client-icon='compatibility'] {
+  --client-card-icon: var(--client-icon-compatibility);
 }
 
 [data-client-setups] [role='tab'] {
@@ -182,10 +182,6 @@ html[data-has-hero] .hero {
 @media (max-width: 42rem) {
   html[data-has-hero] .hero {
     padding-block: 1.75rem 2.25rem;
-  }
-
-  .compatibility-matrix th:last-child {
-    min-width: 16rem;
   }
 }
 

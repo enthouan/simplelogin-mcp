@@ -14,8 +14,18 @@ test('key pages have no serious automated accessibility violations @mobile @them
 }, testInfo) => {
   const theme = expectedTheme(testInfo);
 
-  for (const path of ['/', '/getting-started/', '/guides/operations/', '/reference/tools/']) {
+  for (const path of [
+    '/',
+    '/getting-started/',
+    '/getting-started/compatibility/',
+    '/guides/operations/',
+    '/reference/tools/',
+    '/reference/tools/?category=custom_domains&behavior=write',
+  ]) {
     await openPage(page, path, theme);
+    if (path.includes('?')) {
+      await page.locator('#custom_domain_update summary').click();
+    }
     const results = await new AxeBuilder({ page })
       .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
       .analyze();
@@ -74,6 +84,7 @@ test('key pages reflow at 320px and a 200%-zoom equivalent', async ({ page }) =>
     '/',
     '/getting-started/',
     '/getting-started/clients/',
+    '/getting-started/compatibility/',
     '/guides/how-it-works/',
     '/reference/tools/',
   ];
