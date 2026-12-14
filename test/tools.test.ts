@@ -215,6 +215,105 @@ describe('registered tool surface', () => {
     }
   });
 
+  it.each([
+    {
+      name: 'alias_list',
+      args: {},
+      upstream: { aliases: [] },
+      summary: '{ aliases: [...] }',
+      expected: { aliases: [] },
+    },
+    {
+      name: 'alias_domains_list',
+      args: {},
+      upstream: [{ domain: 'example.test', is_custom: true }],
+      summary: '[{ domain, is_custom }]',
+      expected: [{ domain: 'example.test', is_custom: true }],
+    },
+    {
+      name: 'alias_update',
+      args: { alias_id: 7, pinned: true },
+      upstream: {},
+      summary: '{ ok: true }',
+      expected: { ok: true },
+    },
+    {
+      name: 'contact_create',
+      args: { alias_id: 7, contact: 'person@example.test' },
+      upstream: { existed: true },
+      summary: 'contact object or { existed: true }',
+      expected: { existed: true },
+    },
+    {
+      name: 'mailbox_delete',
+      args: { mailbox_id: 7, transfer_aliases_to: 9, confirm: true },
+      upstream: { deleted: true },
+      summary: '{ deleted }',
+      expected: { deleted: true },
+    },
+    {
+      name: 'custom_domain_trash_list',
+      args: { custom_domain_id: 7, limit: 1 },
+      upstream: {
+        aliases: [
+          { alias: 'first@example.test', deletion_timestamp: 2 },
+          { alias: 'second@example.test', deletion_timestamp: 1 },
+        ],
+      },
+      summary: '{ aliases, page_id, limit, returned, total, more }',
+      expected: {
+        aliases: [{ alias: 'first@example.test', deletion_timestamp: 2 }],
+        page_id: 0,
+        limit: 1,
+        returned: 1,
+        total: 2,
+        more: true,
+      },
+    },
+    {
+      name: 'notification_mark_read',
+      args: { notification_id: 7 },
+      upstream: { done: true },
+      summary: '{ done }',
+      expected: { done: true },
+    },
+  ])(
+    'matches the $name output summary to a result delivered over MCP',
+    async ({ name, args, upstream, summary, expected }) => {
+      const fetcher = vi.fn<FetchLike>();
+      if (name === 'mailbox_delete') {
+        // The handler checks both mailboxes before transferring aliases.
+        fetcher.mockResolvedValueOnce(
+          Response.json({
+            mailboxes: [
+              { id: 7, email: 'old@example.test', default: false, creation_timestamp: 1 },
+              {
+                id: 9,
+                email: 'new@example.test',
+                default: true,
+                verified: true,
+                creation_timestamp: 2,
+              },
+            ],
+          }),
+        );
+      }
+      fetcher.mockResolvedValueOnce(Response.json(upstream));
+      const simpleLogin = new SimpleLoginClient({
+        apiUrl: 'https://sl.example.test',
+        apiKey: 'synthetic-catalog-key',
+        timeoutMs: 1000,
+        fetch: fetcher,
+      });
+      const result = await withMcpClient(simpleLogin, (client) =>
+        client.callTool({ name, arguments: args }),
+      );
+      expect(result.isError).not.toBe(true);
+      expect(JSON.parse(textOf(result as CallToolResult))).toEqual(expected);
+      expect(TOOL_CATALOG.find((tool) => tool.name === name)?.output).toBe(summary);
+    },
+  );
+
   it('freezes the exact public listTools contract at the MCP protocol boundary', async () => {
     const tools = await withMcpClient({}, async (client) => (await client.listTools()).tools);
 

@@ -1,9 +1,8 @@
-import { stat } from 'node:fs/promises';
-import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { TOOL_CATALOG } from '../../src/tools/catalog.js';
 import { CANONICAL_WEBSITE_URL } from '../../website/src/data/publication.js';
 import { REPOSITORY_URL } from '../../website/src/data/repository.js';
+import { DOCUMENTATION_PATHS } from '../../website/src/data/routes.js';
 import {
   apiKeyHtml,
   fallbackInstallHtml,
@@ -67,42 +66,58 @@ export function registerGeneratedOutputContracts(): void {
         'og-card.png',
         'request-flow.svg',
         'third-party-notices.txt',
-        'getting-started/index.html',
-        'getting-started/api-key/index.html',
-        'getting-started/clients/index.html',
-        'getting-started/compatibility/index.html',
-        'getting-started/docker/index.html',
-        'getting-started/http/index.html',
-        'getting-started/simplelogin-api-key/index.html',
-        'getting-started/stdio/index.html',
-        'guides/how-it-works/index.html',
-        'guides/faq/index.html',
-        'guides/operations/index.html',
-        'guides/troubleshooting/index.html',
-        'guides/workflows/index.html',
-        'guides/security/index.html',
-        'reference/index.html',
-        'reference/configuration/index.html',
-        'reference/tools/index.html',
-        'reference/api-coverage/index.html',
-        'reference/contributing/index.html',
-        'reference/reporting-issues/index.html',
-        'reference/security-policy/index.html',
-        // Legacy routes remain as static redirects so old links keep working.
-        'simplelogin-api-key/index.html',
-        'getting-started/configuration/index.html',
-        'getting-started/troubleshooting/index.html',
-        'tools/index.html',
-        'tools/api-coverage/index.html',
-        'tools/workflows/index.html',
-        'project/index.html',
-        'project/contributing/index.html',
-        'project/security-policy/index.html',
-        'security/index.html',
-        'faq/index.html',
-        'concepts/how-it-works/index.html',
       ]),
     );
+  });
+
+  it('matches the navigation inventory to all built pages and sitemap entries', async () => {
+    const files = await listFiles(outputRoot);
+    const htmlFiles = files.filter((path) => path.endsWith('.html'));
+    expect(htmlFiles).toEqual(
+      [
+        '404.html',
+        ...Object.keys(LEGACY_REDIRECTS).map((slug) => `${slug}/index.html`),
+        ...DOCUMENTATION_PATHS.map(outputPathForUrl),
+      ].sort(),
+    );
+
+    const urls = DOCUMENTATION_PATHS.map(
+      (path) => new URL(path, CANONICAL_WEBSITE_URL).href,
+    ).sort();
+    const locations = (xml: string) =>
+      [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((match) => match[1]!);
+    const sitemaps = files.filter((path) => /^sitemap-\d+\.xml$/.test(path));
+    expect(locations(await readOutputFile('sitemap-index.xml')).sort()).toEqual(
+      sitemaps.map((path) => new URL(path, CANONICAL_WEBSITE_URL).href),
+    );
+    const pages = await Promise.all(
+      sitemaps.map(async (path) => locations(await readOutputFile(path))),
+    );
+    expect(pages.flat().sort()).toEqual(urls);
+
+    for (const url of urls) {
+      const html = await readOutputFile(outputPathForUrl(new URL(url).pathname));
+      expect(html.match(/<link rel="canonical" [^>]+>/g), url).toEqual([
+        `<link rel="canonical" href="${url}"/>`,
+      ]);
+      expect(html, url).toContain(`<meta property="og:url" content="${url}"/>`);
+      expect(html, url).toContain('<meta name="robots" content="index, follow"/>');
+    }
+  });
+
+  it('keeps client test bookkeeping out of the public guides and generated copy', async () => {
+    const sources = [
+      await readRepoFile('README.md'),
+      await readOutputFile('llms.txt'),
+      ...(await Promise.all(
+        DOCUMENTATION_PATHS.map((path) => readOutputFile(outputPathForUrl(path))),
+      )),
+    ];
+    for (const source of sources) {
+      expect(source).not.toMatch(
+        /not retested|client tested|configuration reviewed|protocol implemented|compatibility matrix|named-client matrix|live interoperability|retained (?:test results|evidence)|current evidence|release-candidate audit|evidence required for a tested row/i,
+      );
+    }
   });
 
   it('redirects every previous documentation route to its canonical page', async () => {
@@ -135,8 +150,9 @@ export function registerGeneratedOutputContracts(): void {
     expect(headers).not.toContain('Content-Security-Policy:');
   });
 
-  it('resolves every generated internal page, asset, and fragment', async () => {
-    const htmlFiles = (await listFiles(outputRoot)).filter((path) => path.endsWith('.html'));
+  it('resolves internal links and fragments from the site, README and release notes', async () => {
+    const files = new Set(await listFiles(outputRoot));
+    const htmlFiles = [...files].filter((path) => path.endsWith('.html'));
     const legacyRedirectPaths = new Set(
       Object.keys(LEGACY_REDIRECTS).map((route) => `${route}/index.html`),
     );
@@ -144,20 +160,27 @@ export function registerGeneratedOutputContracts(): void {
       await Promise.all(htmlFiles.map(async (path) => [path, await readOutputFile(path)] as const)),
     );
 
-    for (const [htmlPath, html] of htmlByPath) {
-      const sourceUrl = new URL(`https://local.test/${htmlPath}`);
-      const references = [...html.matchAll(/\s(?:href|src)="([^"]+)"/g)].map((match) => match[1]!);
-
+    const referencesByPath = new Map(
+      [...htmlByPath].map(
+        ([path, html]) =>
+          [
+            path,
+            [...html.matchAll(/\s(?:href|src)="([^"]+)"/g)].map((match) => match[1]!),
+          ] as const,
+      ),
+    );
+    for (const file of ['README.md', 'CHANGELOG.md']) {
+      const markdown = await readRepoFile(file);
+      referencesByPath.set(
+        file,
+        [...markdown.matchAll(/\]\((https:\/\/[^)]+)\)/g)].map((match) => match[1]!),
+      );
+    }
+    for (const [htmlPath, references] of referencesByPath) {
+      const sourceUrl = new URL(htmlPath, CANONICAL_WEBSITE_URL);
       for (const reference of references) {
-        if (
-          reference.startsWith('https://') ||
-          reference.startsWith('mailto:') ||
-          reference.startsWith('data:')
-        ) {
-          continue;
-        }
-
         const targetUrl = new URL(reference, sourceUrl);
+        if (targetUrl.origin !== sourceUrl.origin) continue;
         const targetPath = outputPathForUrl(targetUrl.pathname);
 
         if (!legacyRedirectPaths.has(htmlPath)) {
@@ -167,10 +190,7 @@ export function registerGeneratedOutputContracts(): void {
           ).toBe(false);
         }
 
-        await expect(
-          stat(join(outputRoot, targetPath)),
-          `${htmlPath}: ${reference}`,
-        ).resolves.toBeTruthy();
+        expect(files.has(targetPath), `${htmlPath}: ${reference}`).toBe(true);
 
         if (targetUrl.hash && targetPath.endsWith('.html')) {
           const targetHtml = htmlByPath.get(targetPath) ?? (await readOutputFile(targetPath));
@@ -305,49 +325,12 @@ export function registerGeneratedOutputContracts(): void {
   it('publishes machine-readable documentation discovery at the canonical origin', async () => {
     const llms = await readOutputFile('llms.txt');
     const llmsSource = await readRepoFile('website/src/pages/llms.txt.ts');
-    const canonicalRoutes = [
-      'getting-started/clients',
-      'getting-started/compatibility',
-      'getting-started/docker',
-      'getting-started/http',
-      'getting-started/stdio',
-      'getting-started/simplelogin-api-key',
-      'guides/how-it-works',
-      'guides/workflows',
-      'guides/security',
-      'guides/operations',
-      'guides/troubleshooting',
-      'guides/faq',
-      'reference',
-      'reference/configuration',
-      'reference/tools',
-      'reference/api-coverage',
-      'reference/contributing',
-      'reference/reporting-issues',
-      'reference/security-policy',
-    ];
-
+    const docs = llms.split('## Documentation')[1]?.split('## Source')[0] ?? '';
+    const urls = [...docs.matchAll(/\]\(([^)]+)\)/g)].map((match) => match[1]!);
+    expect(urls.sort()).toEqual(
+      DOCUMENTATION_PATHS.map((path) => new URL(path, CANONICAL_WEBSITE_URL).href).sort(),
+    );
     expect(llms).toContain('# simplelogin-mcp');
-    for (const route of canonicalRoutes) {
-      expect(llms).toContain(`(${CANONICAL_WEBSITE_URL}${route}/)`);
-    }
-    for (const legacyRoute of [
-      'concepts/how-it-works',
-      'getting-started/api-key',
-      'getting-started/configuration',
-      'getting-started/troubleshooting',
-      'tools',
-      'tools/api-coverage',
-      'tools/workflows',
-      'project',
-      'project/contributing',
-      'project/security-policy',
-      'security',
-      'simplelogin-api-key',
-      'faq',
-    ]) {
-      expect(llms).not.toContain(`](${CANONICAL_WEBSITE_URL}${legacyRoute}/)`);
-    }
     expect(llms).toContain('must never be placed in a prompt');
     expect(llms).toContain('## Source');
     expect(llms).toContain(`- [GitHub repository](${REPOSITORY_URL})`);

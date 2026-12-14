@@ -1,3 +1,4 @@
+import { DOCUMENTATION_PATHS } from '../../website/src/data/routes.ts';
 import {
   expect,
   expectedTheme,
@@ -6,6 +7,22 @@ import {
   openPage,
   test,
 } from './support/website-test.mjs';
+
+test('all documentation routes load with their own headings and canonical URLs', async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  for (const path of DOCUMENTATION_PATHS) {
+    await test.step(path, async () => {
+      await openPage(page, path, 'light');
+      await expect(page.locator('main h1')).toBeVisible();
+      await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
+        'href',
+        `https://simplelogin-mcp.com${path}`,
+      );
+    });
+  }
+});
 
 test('repository links retain responsive, theme, hover, and keyboard behavior @mobile @theme', async ({
   page,

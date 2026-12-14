@@ -19,6 +19,21 @@ repository-policy pages render `docs/api-coverage.md`, `CONTRIBUTING.md`, `SUPPO
 sections, keep a static redirect in `astro.config.mjs` so published links and bookmarks continue to
 resolve.
 
+## Adding a page or a tool
+
+Add each documentation page to the Starlight sidebar in `src/data/routes.ts`. The homepage and
+sidebar slugs drive browser coverage. The static checks discover HTML files independently and
+compare the exact paths with this inventory, the sitemap, canonical URLs and `llms.txt`. Keep
+legacy paths in the Astro redirects and `public/_redirects`, with a direct permanent destination.
+Keep old fragment IDs when renaming headings. The checks follow links from the built pages, README
+and changelog. The 404 and redirects are checked separately.
+
+The catalog reads registered input schemas, descriptions and annotations at build time. Keep
+handler defaults in the input descriptions when the schema does not set them. Check sample results
+with synthetic upstream responses when changing a result summary. Preserve tool and category IDs.
+The catalog accepts `q`, `category` and `behavior` (`read`, `write`, `destructive`). Writes include
+potentially destructive changes. Filtered links share the unfiltered canonical URL.
+
 ## Build and check
 
 ```bash

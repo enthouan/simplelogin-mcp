@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { TOOL_CATALOG } from '../../src/tools/catalog.js';
 import { CLIENT_SETUPS } from '../../website/src/data/clients.js';
+import { SIDEBAR } from '../../website/src/data/routes.js';
 import { CANONICAL_WEBSITE_URL } from '../../website/src/data/publication.js';
 import {
   REPOSITORY_API_URL,
@@ -58,40 +59,20 @@ function repositoryResponse(payload: unknown, ok = true, status = ok ? 200 : 500
 }
 
 export function registerContentContracts(): void {
-  it('groups the documentation into Get started, Guides, and Reference navigation', async () => {
-    const configSource = await readRepoFile('website/astro.config.mjs');
+  it('groups the documentation into Get started, Guides, and Reference navigation', () => {
     const renderedGroups = [
       ...referenceHtml.matchAll(/<span class="large [^"]+">([^<]+)<\/span>/g),
     ].map((match) => match[1]!);
 
     expect(renderedGroups).toEqual(['Get started', 'Guides', 'Reference']);
-    expect(configSource).not.toMatch(/label: '(?:Concepts|Project|Tools)'/);
-
-    for (const [label, route] of [
-      ['Install and run', 'getting-started/'],
-      ['SimpleLogin API key', 'getting-started/simplelogin-api-key/'],
-      ['Set up your MCP client', 'getting-started/clients/'],
-      ['Compatibility', 'getting-started/compatibility/'],
-      ['Docker Compose', 'getting-started/docker/'],
-      ['Streamable HTTP', 'getting-started/http/'],
-      ['stdio', 'getting-started/stdio/'],
-      ['How it works', 'guides/how-it-works/'],
-      ['Workflows', 'guides/workflows/'],
-      ['Security &amp; Data', 'guides/security/'],
-      ['Operations', 'guides/operations/'],
-      ['Troubleshooting', 'guides/troubleshooting/'],
-      ['FAQ', 'guides/faq/'],
-      ['Overview', 'reference/'],
-      ['Configuration', 'reference/configuration/'],
-      ['Tool catalog', 'reference/tools/'],
-      ['API coverage', 'reference/api-coverage/'],
-      ['Contributing', 'reference/contributing/'],
-      ['Reporting issues and support', 'reference/reporting-issues/'],
-      ['Security policy', 'reference/security-policy/'],
-    ] as const) {
-      expect(referenceHtml).toMatch(
-        new RegExp(`<a href="/${route.replaceAll('/', '\\/')}"[^>]*><span[^>]*>${label}<\\/span>`),
-      );
+    for (const { items } of SIDEBAR) {
+      for (const { label, slug } of items) {
+        expect(referenceHtml).toMatch(
+          new RegExp(
+            `<a href="/${slug}/"[^>]*><span[^>]*>${label.replaceAll('&', '&amp;')}<\\/span>`,
+          ),
+        );
+      }
     }
   });
 
@@ -206,7 +187,7 @@ export function registerContentContracts(): void {
     );
     expect(customCss).toContain('background-color: var(--simplelogin-mcp-info-bg)');
     expect(clientsHtml).toContain(
-      'aria-label="Client configuration recipes" class="starlight-aside starlight-aside--note"',
+      'aria-label="Keep the two credentials separate" class="starlight-aside starlight-aside--caution"',
     );
   });
 
@@ -492,7 +473,7 @@ export function registerContentContracts(): void {
   });
 
   it('makes wide documentation tables keyboard focusable', () => {
-    for (const page of [compatibilityHtml, configurationHtml, securityHtml, securityPolicyHtml]) {
+    for (const page of [clientsHtml, configurationHtml, securityHtml, securityPolicyHtml]) {
       expect(page).toContain('<table tabindex="0">');
     }
 
@@ -671,15 +652,31 @@ export function registerContentContracts(): void {
     expect(homeHtml).toContain('href="getting-started/compatibility/#transport-requirements"');
     expect(homeHtml).not.toContain('Generic MCP');
     expect(clientsHtml).not.toContain('Generic MCP');
-    expect(compatibilityHtml).toContain('Generic MCP');
-    expect(homeHtml).toContain('The site documents local stdio recipes for all five named clients');
-    expect(homeHtml).not.toContain('Client tested —');
-    expect(homeHtml).toContain('retained test results, unavailable');
     expect(homeHtml).not.toContain('Do not call any other tool');
-    expect(clientsHtml).toContain('Client configuration recipes');
-    expect(clientsHtml).toContain('do not by themselves prove a live');
-    expect(compatibilityHtml).toContain('Configuration reviewed');
-    expect(compatibilityHtml).toContain('It has not been represented as a live interoperability');
+    expect(clientsHtml).toContain('href="../compatibility/#transport-requirements"');
+    expect(clientsHtml).toContain('href="../../guides/operations/#startup-events"');
+    expect(clientsHtml).toContain('href="../../reference/tools/"');
+    expect(clientsHtml).toContain('href="../../reference/configuration/#tool-selection"');
+    expect(clientsHtml).toContain('href="../../guides/troubleshooting/"');
+    expect(compatibilityHtml).toContain('Authorization: Bearer YOUR_MCP_AUTH_TOKEN');
+    expect(compatibilityHtml).toContain('MCP_ALLOWED_ORIGINS');
+    expect(compatibilityHtml).toContain('OPTIONS');
+    expect(compatibilityHtml).toContain('TRANSPORT=stdio');
+    expect(compatibilityHtml).toContain('href="../clients/#verify-the-connection-safely"');
+    expect(compatibilityHtml).toContain('href="../../reference/tools/#account_get_stats"');
+    for (const id of [
+      'review-levels',
+      'named-client-matrix',
+      'evidence-required-for-a-tested-row',
+      'transport-requirements',
+      'local-stdio-clients',
+      'streamable-http-clients',
+      'browser-based-clients',
+    ])
+      expect(compatibilityHtml).toContain(`id="${id}"`);
+    for (const client of CLIENT_SETUPS) {
+      expect(compatibilityHtml).toContain(`href="../clients/#${client.key}"`);
+    }
   });
 
   it('pairs homepage cards and detailed client sections with recognizable icons', async () => {
@@ -706,7 +703,7 @@ export function registerContentContracts(): void {
     } as const;
     const iconSources = {
       claude: ['fab', 'claude'],
-      evidence: ['fas', 'clipboard-check'],
+      compatibility: ['fas', 'clipboard-check'],
       openai: ['fab', 'openai'],
       opencode: ['fas', 'robot'],
       vscode: ['fas', 'code'],
@@ -730,10 +727,10 @@ export function registerContentContracts(): void {
       );
     }
     expect(homepageSource).toMatch(
-      /href="getting-started\/compatibility\/"\s+data-client-icon="evidence"/,
+      /href="getting-started\/compatibility\/"\s+data-client-icon="compatibility"/,
     );
     expect(homeHtml).toMatch(
-      /<a[^>]+href="getting-started\/compatibility\/"[^>]+data-client-icon="evidence"/,
+      /<a[^>]+href="getting-started\/compatibility\/"[^>]+data-client-icon="compatibility"/,
     );
     for (const client of CLIENT_SETUPS) {
       expect(clientsHtml).toContain(
@@ -956,21 +953,14 @@ export function registerContentContracts(): void {
   });
 
   it('keeps custom CSS focused on brand tokens and specialized visualizations', async () => {
-    const [
-      customCss,
-      homepageSource,
-      compatibilitySource,
-      installMethodSource,
-      catalogPreviewSource,
-      componentFiles,
-    ] = await Promise.all([
-      readRepoFile('website/src/styles/custom.css'),
-      readRepoFile('website/src/content/docs/index.mdx'),
-      readRepoFile('website/src/content/docs/getting-started/compatibility.mdx'),
-      readRepoFile('website/src/components/InstallMethod.astro'),
-      readRepoFile('website/src/components/ToolCatalogPreview.astro'),
-      listFiles(join(process.cwd(), 'website/src/components')),
-    ]);
+    const [customCss, homepageSource, installMethodSource, catalogPreviewSource, componentFiles] =
+      await Promise.all([
+        readRepoFile('website/src/styles/custom.css'),
+        readRepoFile('website/src/content/docs/index.mdx'),
+        readRepoFile('website/src/components/InstallMethod.astro'),
+        readRepoFile('website/src/components/ToolCatalogPreview.astro'),
+        listFiles(join(process.cwd(), 'website/src/components')),
+      ]);
 
     expect(homepageSource).toContain('CardGrid');
     expect(homepageSource).toContain('Steps');
@@ -990,29 +980,12 @@ export function registerContentContracts(): void {
     ]) {
       expect(homepageSource).toContain(`icon="${icon}"`);
     }
-    expect(compatibilitySource).toContain("import { Badge } from '@astrojs/starlight/components'");
-    expect(compatibilitySource).toContain('Earlier maintainer checks did not retain');
-    expect(
-      compatibilitySource.match(
-        /<Badge text="Not retested" aria-label="Not retested" title="Not retested" variant="caution"/g,
-      ),
-    ).toHaveLength(4);
-    expect(compatibilitySource).toContain(
-      '<Badge text="Unavailable" aria-label="Client unavailable" title="Client unavailable" variant="note" size="small" style={{ whiteSpace: \'nowrap\' }} />',
-    );
-    expect(compatibilitySource).not.toContain('<Badge text="Tested"');
-    expect(compatibilitySource).toContain(
-      '<Badge text="Implemented" aria-label="Protocol implemented" title="Protocol implemented" variant="note" size="small" style={{ whiteSpace: \'nowrap\' }} />',
-    );
-    expect(compatibilitySource.match(/style=\{\{ whiteSpace: 'nowrap' \}\}/g)).toHaveLength(6);
-    expect(compatibilitySource).toContain('<div className="compatibility-matrix">');
     expect(catalogPreviewSource).toContain("import { Icon } from '@astrojs/starlight/components'");
     expect(catalogPreviewSource).toContain('<Icon name="puzzle" size="1.1rem" />');
     expect(catalogPreviewSource).not.toContain('https://lucide.dev/icons/hammer');
     expect(catalogPreviewSource).not.toContain('>✓</span>');
     expect(customCss).toContain('html[data-has-hero] .card-grid:first-of-type > .card:first-child');
     expect(customCss).toContain('--sl-card-bg: var(--sl-color-blue-low)');
-    expect(customCss).toContain('.compatibility-matrix th:last-child');
     for (const obsoleteSelector of ['.copyable-code', '.home-facts', '.workflow-list']) {
       expect(customCss).not.toContain(obsoleteSelector);
     }
