@@ -6,10 +6,10 @@ ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 WORKDIR /app
 RUN corepack enable
 
-# Install dependencies first for better layer caching.
+# Install dependencies first for better layer caching. No scripts: `prepare` needs src.
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY patches ./patches
-RUN pnpm install --filter simplelogin-mcp --frozen-lockfile
+RUN pnpm install --filter simplelogin-mcp --frozen-lockfile --ignore-scripts
 
 # Compile.
 COPY tsconfig.json tsconfig.build.json ./

@@ -17,6 +17,7 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
+    "prepare": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "lint": "pnpm website:sync && eslint .",
     "lint:fix": "pnpm website:sync && eslint . --fix",

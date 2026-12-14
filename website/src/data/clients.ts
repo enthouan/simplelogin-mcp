@@ -128,7 +128,7 @@ bearer_token_env_var = "SIMPLELOGIN_MCP_BEARER_TOKEN"`,
   }
 }`,
     httpUnavailableNote:
-      'Claude Desktop’s manual local-server configuration does not expose a documented custom bearer-header field, so this guide does not claim a protected Streamable HTTP setup for it.',
+      'Use stdio for this setup. Claude Desktop’s manual local-server configuration does not expose a documented custom bearer-header field.',
     reload:
       'Quit and reopen Claude Desktop. Open Connectors from the chat composer or Developer settings to check the server status and tools.',
     secretNote:
@@ -249,7 +249,7 @@ bearer_token_env_var = "SIMPLELOGIN_MCP_BEARER_TOKEN"`,
     reload:
       'Relaunch OpenCode and run opencode2 mcp list. OpenCode does not currently promise hot reload after direct configuration edits.',
     secretNote:
-      'Keep the environment that supplies SL_API_KEY private. Configuration guidance is not a live interoperability claim; check the compatibility matrix for current evidence.',
+      'Keep the environment that supplies SL_API_KEY private. Restart OpenCode from the same environment after changing the key.',
     docsLabel: 'OpenCode MCP documentation',
     docsUrl: 'https://opencode.ai/v2/docs/mcp-servers',
   },

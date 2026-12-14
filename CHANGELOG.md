@@ -10,6 +10,9 @@ when you recreate the service. [Docker Compose controls](https://simplelogin-mcp
 
 ### Added
 
+- Launch the server from a Git tag or commit with npm 11. For example, run
+  `npx github:enthouan/simplelogin-mcp#v1.1.0` to build this release on first use.
+  ([Local stdio](https://github.com/enthouan/simplelogin-mcp#local-stdio) · [#183](https://github.com/enthouan/simplelogin-mcp/pull/183))
 - Stable releases can be mirrored to `docker.io/enthouan/simplelogin-mcp`, preserving the GHCR
   digest for the multi-platform image. ([Docker Compose — Streamable HTTP](https://simplelogin-mcp.com/getting-started/docker/) · [#160](https://github.com/enthouan/simplelogin-mcp/pull/160), [#162](https://github.com/enthouan/simplelogin-mcp/pull/162))
 - Control which tools clients can discover and call with `SIMPLELOGIN_ENABLED_TOOLS` and
@@ -26,6 +29,10 @@ when you recreate the service. [Docker Compose controls](https://simplelogin-mcp
 
 ### Changed
 
+- Share a filtered tool search by copying its URL. Each tool lists its inputs, constraints,
+  expected results and the effects of repeating a call. ([Tool catalog](https://simplelogin-mcp.com/reference/tools/) · [#185](https://github.com/enthouan/simplelogin-mcp/pull/185))
+- Choose a client based on its transport support and setup requirements. The guide explains
+  limitations for stdio and HTTP connections. ([Client compatibility](https://simplelogin-mcp.com/getting-started/compatibility/) · [#185](https://github.com/enthouan/simplelogin-mcp/pull/185))
 - Docker Hub’s `latest` tracks protected `main` and matches GHCR after the mirror completes.
   Pin an exact version tag for a stable deployment. ([Docker Compose — Streamable HTTP](https://simplelogin-mcp.com/getting-started/docker/) · [#180](https://github.com/enthouan/simplelogin-mcp/pull/180), [#182](https://github.com/enthouan/simplelogin-mcp/pull/182))
 - Clarify which tools to use for alias, domain, and contact workflows, how to reuse returned IDs,
