@@ -19,7 +19,7 @@ when you recreate the service. [Docker Compose controls](https://simplelogin-mcp
 
 - Share filtered tool searches and check input constraints, results, and repeat effects before
   making a call. The client guides now explain transport requirements and setup limitations.
-  ([Tool catalog](https://simplelogin-mcp.com/reference/tools/) · [Client compatibility](https://simplelogin-mcp.com/getting-started/compatibility/))
+  ([Tool catalog](https://simplelogin-mcp.com/reference/tools/) · [Client compatibility](https://simplelogin-mcp.com/getting-started/compatibility/) · [#185](https://github.com/enthouan/simplelogin-mcp/pull/185))
 - Both Compose files use a named bridge network. Set `SIMPLELOGIN_MCP_NETWORK` to choose its name.
   ([Docker Compose controls](https://simplelogin-mcp.com/reference/configuration/#docker-compose-controls) · [#168](https://github.com/enthouan/simplelogin-mcp/pull/168))
 - Update the HTTP transport dependencies to Hono 4.13.23 and its Node.js adapter 2.1.11.
