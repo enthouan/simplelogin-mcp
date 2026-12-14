@@ -97,6 +97,21 @@ test('key pages reflow at 320px and a 200%-zoom equivalent', async ({ page }) =>
     for (const route of routes) {
       await openPage(page, route, 'light');
       await expect(page.locator('main h1')).toBeVisible();
+      if (route === '/reference/tools/') {
+        // An overflow-hidden title or a long field can clip within a card
+        // without causing the document itself to scroll horizontally.
+        await page.locator('details.tool-inputs').evaluateAll((panels) => {
+          for (const panel of panels) panel.open = true;
+        });
+        const clipped = await page
+          .locator('.site-title span, .tool-inputs dt')
+          .evaluateAll((items) =>
+            items
+              .filter((item) => item.scrollWidth > item.clientWidth + 1)
+              .map((item) => item.textContent),
+          );
+        expect(clipped).toEqual([]);
+      }
     }
   }
 });

@@ -502,7 +502,9 @@ import { CATEGORY_ENTRIES } from '../data/catalog.js';
     text-decoration: none;
   }
 
-  .tool-heading h3 code {
+  .tool-heading h3 code,
+  .tool-inputs dt code {
+    max-width: 100%;
     white-space: normal;
     overflow-wrap: anywhere;
   }
@@ -588,6 +590,10 @@ import { CATEGORY_ENTRIES } from '../data/catalog.js';
 
     .tool-group > header {
       flex-wrap: wrap;
+    }
+
+    .tool-inputs dt code {
+      font-size: var(--sl-text-sm);
     }
   }
 </style>

@@ -41,6 +41,13 @@
   letter-spacing: -0.035em;
 }
 
+@media (max-width: 22rem) {
+  .site-title {
+    gap: 0.5rem;
+    font-size: var(--sl-text-base);
+  }
+}
+
 .starlight-aside--note {
   --sl-color-asides-text-accent: var(--sl-color-accent-high);
   --sl-color-asides-border: var(--sl-color-accent);
