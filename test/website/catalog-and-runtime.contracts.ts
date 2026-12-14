@@ -143,6 +143,9 @@ export function registerCatalogAndRuntimeContracts(): void {
     expect(toolsHtml).not.toMatch(/9007199254740991|additionalProperties|\$schema/);
     expect(describeInput(z.boolean().default(false))).toBe('boolean · default false');
     expect(describeInput(z.number().int().default(0))).toBe('integer · default 0');
+    expect(describeInput(z.array(z.number().int()).default([1, 2]))).toBe(
+      'array of integers · default [1,2]',
+    );
   });
 
   it('renders API coverage from the canonical repository document', async () => {

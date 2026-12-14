@@ -32,7 +32,7 @@ export function describeInput(schema: ZodType): string {
     field.format,
     field.enum && `one of ${field.enum.join(', ')}`,
     field.const !== undefined && `must be ${String(field.const)}`,
-    field.default !== undefined && `default ${String(field.default)}`,
+    field.default !== undefined && `default ${JSON.stringify(field.default)}`,
     range(
       field.minimum === Number.MIN_SAFE_INTEGER ? undefined : field.minimum,
       field.maximum === Number.MAX_SAFE_INTEGER ? undefined : field.maximum,
