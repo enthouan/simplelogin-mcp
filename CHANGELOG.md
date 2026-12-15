@@ -2,35 +2,54 @@
 
 ## Unreleased
 
+## v1.1.0
+
 **Upgrade note.** If another container reaches SimpleLogin MCP over the old default Compose
 network, attach it to `simplelogin-mcp_network` (or your configured `SIMPLELOGIN_MCP_NETWORK`)
 when you recreate the service. [Docker Compose controls](https://simplelogin-mcp.com/reference/configuration/#docker-compose-controls)
 
 ### Added
 
-- Pull stable multi-platform images from `docker.io/enthouan/simplelogin-mcp`. Each version
-  preserves the digest of its GHCR image. ([Docker Compose — Streamable HTTP](https://simplelogin-mcp.com/getting-started/docker/) · [#160](https://github.com/enthouan/simplelogin-mcp/pull/160), [#162](https://github.com/enthouan/simplelogin-mcp/pull/162))
-- Choose which tools clients can discover and call using `SIMPLELOGIN_ENABLED_TOOLS` and
-  `SIMPLELOGIN_DISABLED_TOOLS`. ([Tool selection](https://simplelogin-mcp.com/reference/configuration/#tool-selection) · [#170](https://github.com/enthouan/simplelogin-mcp/pull/170))
-- Run the server straight from a Git ref with `npx github:enthouan/simplelogin-mcp#<ref>`: npm
-  now builds `dist/` on install.
+- Launch the server from a Git tag or commit with npm 11. For example, run
+  `npx github:enthouan/simplelogin-mcp#v1.1.0` to build this release on first use.
+  ([Local stdio](https://github.com/enthouan/simplelogin-mcp#local-stdio) · [#183](https://github.com/enthouan/simplelogin-mcp/pull/183))
+- Stable releases can be mirrored to `docker.io/enthouan/simplelogin-mcp`, preserving the GHCR
+  digest for the multi-platform image. ([Docker Compose — Streamable HTTP](https://simplelogin-mcp.com/getting-started/docker/) · [#160](https://github.com/enthouan/simplelogin-mcp/pull/160), [#162](https://github.com/enthouan/simplelogin-mcp/pull/162))
+- Control which tools clients can discover and call with `SIMPLELOGIN_ENABLED_TOOLS` and
+  `SIMPLELOGIN_DISABLED_TOOLS`. The default catalog exposes all 27 tools, and the SimpleLogin API
+  key keeps its existing permissions. ([Tool selection](https://simplelogin-mcp.com/reference/configuration/#tool-selection) · [#170](https://github.com/enthouan/simplelogin-mcp/pull/170))
+- Valid selections can expose zero tools. Clients can still initialize and discover an empty
+  catalog over stdio and HTTP. ([Tool selection](https://simplelogin-mcp.com/reference/configuration/#tool-selection) · [#173](https://github.com/enthouan/simplelogin-mcp/pull/173))
+- Successful startup writes a JSON `server_ready` event to stderr with the version, transport,
+  tool count, and tool names. An empty catalog logs at warning level.
+  ([Startup events](https://simplelogin-mcp.com/guides/operations/#startup-events) · [#174](https://github.com/enthouan/simplelogin-mcp/pull/174))
+- Invalid configuration writes a JSON `configuration_error` event with safe diagnostics to stderr
+  before the transport starts. Other log messages keep their existing text format.
+  ([Startup events](https://simplelogin-mcp.com/guides/operations/#startup-events) · [#174](https://github.com/enthouan/simplelogin-mcp/pull/174))
 
 ### Changed
 
-- Share filtered tool searches and check input constraints, results, and repeat effects before
-  making a call. The client guides now explain transport requirements and setup limitations.
-  ([Tool catalog](https://simplelogin-mcp.com/reference/tools/) · [Client compatibility](https://simplelogin-mcp.com/getting-started/compatibility/) · [#185](https://github.com/enthouan/simplelogin-mcp/pull/185))
-- Both Compose files use a named bridge network. Set `SIMPLELOGIN_MCP_NETWORK` to choose its name.
-  ([Docker Compose controls](https://simplelogin-mcp.com/reference/configuration/#docker-compose-controls) · [#168](https://github.com/enthouan/simplelogin-mcp/pull/168))
-- Update the HTTP transport dependencies to Hono 4.13.23 and its Node.js adapter 2.1.11.
-  ([#166](https://github.com/enthouan/simplelogin-mcp/pull/166))
+- Share a filtered tool search by copying its URL. Each tool lists its inputs, constraints,
+  expected results and the effects of repeating a call. ([Tool catalog](https://simplelogin-mcp.com/reference/tools/) · [#185](https://github.com/enthouan/simplelogin-mcp/pull/185))
+- Choose a client based on its transport support and setup requirements. The guide explains
+  limitations for stdio and HTTP connections. ([Client compatibility](https://simplelogin-mcp.com/getting-started/compatibility/) · [#185](https://github.com/enthouan/simplelogin-mcp/pull/185))
+- Docker Hub’s `latest` tracks protected `main` and matches GHCR after the mirror completes.
+  Pin an exact version tag for a stable deployment. ([Docker Compose — Streamable HTTP](https://simplelogin-mcp.com/getting-started/docker/) · [#180](https://github.com/enthouan/simplelogin-mcp/pull/180), [#182](https://github.com/enthouan/simplelogin-mcp/pull/182))
 - Clarify which tools to use for alias, domain, and contact workflows, how to reuse returned IDs,
-  and how account-info calls report API-key errors. ([#177](https://github.com/enthouan/simplelogin-mcp/pull/177))
+  and how account-info calls report API-key errors. ([Tool catalog](https://simplelogin-mcp.com/reference/tools/) · [#177](https://github.com/enthouan/simplelogin-mcp/pull/177))
 - Give startup `configuration_error` issues stable reason codes and use an optional `message`
   field for operator guidance. ([Startup events](https://simplelogin-mcp.com/guides/operations/#startup-events) · [#179](https://github.com/enthouan/simplelogin-mcp/pull/179))
+- Both Compose files use a named bridge network. Set `SIMPLELOGIN_MCP_NETWORK` to choose its name.
+  ([Docker Compose controls](https://simplelogin-mcp.com/reference/configuration/#docker-compose-controls) · [#168](https://github.com/enthouan/simplelogin-mcp/pull/168))
+- Update Hono to 4.13.23 and its Node.js adapter to 2.1.11.
+  ([#166](https://github.com/enthouan/simplelogin-mcp/pull/166))
+- Update development and website dependencies, including ESLint 10.16.0, Vitest 5.1.2,
+  and Astro 7.4.13. ([#167](https://github.com/enthouan/simplelogin-mcp/pull/167))
 
 ### Fixed
 
+- Calls to hidden or unknown tool names now return the same JSON-RPC error on both transports
+  (`-32602`, `Tool not found`). ([Tool selection](https://simplelogin-mcp.com/reference/configuration/#tool-selection) · [#173](https://github.com/enthouan/simplelogin-mcp/pull/173))
 - Update the `cross-spawn` dependency used by the MCP SDK and test tooling to 7.1.2, which fixes
   a Windows command-injection vulnerability. ([GitHub advisory](https://github.com/advisories/GHSA-ghv9-86vm-4v8m) · [#175](https://github.com/enthouan/simplelogin-mcp/pull/175))
 
