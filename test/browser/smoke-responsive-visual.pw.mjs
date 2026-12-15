@@ -190,6 +190,20 @@ test('repository navigation fits at Starlight’s desktop breakpoint', async ({ 
   expect(repositoryRect.x).toBeGreaterThanOrEqual(searchRect.x + searchRect.width);
 });
 
+test('the Home Screen icon decodes on the homepage and a guide @webkit', async ({ page }) => {
+  for (const path of ['/', '/guides/how-it-works/']) {
+    await openPage(page, path, 'light');
+    const link = page.locator('head link[rel="apple-touch-icon"]');
+    const icon = await link.evaluate(async ({ href }) => {
+      const response = await globalThis.fetch(href);
+      const blob = await response.blob();
+      const { width, height } = await globalThis.createImageBitmap(blob);
+      return { status: response.status, type: blob.type, width, height };
+    });
+    expect(icon, path).toEqual({ status: 200, type: 'image/png', width: 180, height: 180 });
+  }
+});
+
 test('homepage renders without runtime or layout errors @webkit', async ({ page }) => {
   await openPage(page, '/', 'light');
   await expect(

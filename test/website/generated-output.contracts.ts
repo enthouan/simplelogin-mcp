@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { TOOL_CATALOG } from '../../src/tools/catalog.js';
 import { CANONICAL_WEBSITE_URL } from '../../website/src/data/publication.js';
@@ -10,6 +12,7 @@ import {
   fallbackOutputRoot,
   githubHeroActionFromHtml,
   homeHtml,
+  howItWorksHtml,
   installHtml,
   listFiles,
   outputRoot,
@@ -203,6 +206,21 @@ export function registerGeneratedOutputContracts(): void {
     }
   });
 
+  it('links the homepage and guides to one 180×180 PNG Home Screen icon', async () => {
+    for (const html of [homeHtml, installHtml, howItWorksHtml]) {
+      const head = /<head>([\s\S]*?)<\/head>/.exec(html)?.[1];
+      expect(head).toContain('<link rel="shortcut icon" href="/favicon.svg"');
+      expect(head?.match(/<link\b[^>]*\brel="apple-touch-icon"[^>]*>/g)).toEqual([
+        '<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png"/>',
+      ]);
+    }
+
+    const icon = await readFile(join(outputRoot, 'apple-touch-icon.png'));
+    expect(icon.subarray(0, 8)).toEqual(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+    expect(icon.readUInt32BE(16)).toBe(180);
+    expect(icon.readUInt32BE(20)).toBe(180);
+  });
+
   it('builds canonical production metadata without a publication environment variable', async () => {
     const robots = await readOutputFile('robots.txt');
     const notFoundHtml = await readOutputFile('404.html');
@@ -234,7 +252,6 @@ export function registerGeneratedOutputContracts(): void {
     expect(homeHtml.match(/<meta name="twitter:card"/g)).toHaveLength(1);
     expect(homeHtml).toContain('<meta property="og:title"');
     expect(homeHtml).toMatch(/<meta\s+property="og:description"/);
-    expect(homeHtml).toContain('<link rel="shortcut icon" href="/favicon.svg"');
     expect(homeHtml).toContain('<meta name="robots" content="index, follow"/>');
     expect(homeHtml).toContain(`<link rel="canonical" href="${CANONICAL_WEBSITE_URL}"/>`);
     expect(homeHtml).toContain(`<meta property="og:url" content="${CANONICAL_WEBSITE_URL}"/>`);
