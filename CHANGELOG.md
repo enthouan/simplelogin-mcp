@@ -41,13 +41,15 @@ when you recreate the service. [Docker Compose controls](https://simplelogin-mcp
   field for operator guidance. ([Startup events](https://simplelogin-mcp.com/guides/operations/#startup-events) · [#179](https://github.com/enthouan/simplelogin-mcp/pull/179))
 - Both Compose files use a named bridge network. Set `SIMPLELOGIN_MCP_NETWORK` to choose its name.
   ([Docker Compose controls](https://simplelogin-mcp.com/reference/configuration/#docker-compose-controls) · [#168](https://github.com/enthouan/simplelogin-mcp/pull/168))
-- Update Hono to 4.13.23 and its Node.js adapter to 2.1.11.
-  ([#166](https://github.com/enthouan/simplelogin-mcp/pull/166))
-- Update development and website dependencies, including ESLint 10.16.0, Vitest 5.1.2,
-  and Astro 7.4.13. ([#167](https://github.com/enthouan/simplelogin-mcp/pull/167))
+- Update Hono to 4.13.27 and its Node.js adapter to 2.1.12.
+  ([#166](https://github.com/enthouan/simplelogin-mcp/pull/166), [#188](https://github.com/enthouan/simplelogin-mcp/pull/188))
+- Update development and website dependencies, including ESLint 10.17.0, Vitest 5.1.2,
+  and Astro 7.5.1. ([#167](https://github.com/enthouan/simplelogin-mcp/pull/167), [#189](https://github.com/enthouan/simplelogin-mcp/pull/189))
 
 ### Fixed
 
+- New iPhone Home Screen shortcuts use the round SimpleLogin MCP logo.
+  ([#187](https://github.com/enthouan/simplelogin-mcp/pull/187))
 - Calls to hidden or unknown tool names now return the same JSON-RPC error on both transports
   (`-32602`, `Tool not found`). ([Tool selection](https://simplelogin-mcp.com/reference/configuration/#tool-selection) · [#173](https://github.com/enthouan/simplelogin-mcp/pull/173))
 - Update the `cross-spawn` dependency used by the MCP SDK and test tooling to 7.1.2, which fixes
