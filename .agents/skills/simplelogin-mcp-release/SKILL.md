@@ -151,7 +151,7 @@ Create the release branch from fetched `origin/main`:
 ```bash
 git switch --detach origin/main
 git switch -c release-vX.Y.Z
-git add CHANGELOG.md README.md package.json src/version.ts server.json registry/docker-mcp/server.yaml
+git add CHANGELOG.md README.md package.json src/version.ts server.json
 git commit -m "vX.Y.Z"
 git push -u origin HEAD
 ```
