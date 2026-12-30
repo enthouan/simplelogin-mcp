@@ -2,9 +2,8 @@
 
 This document records the durable controls for publishing `simplelogin-mcp` to public MCP
 registries. The approved stable release/tag flow includes automatic official MCP Registry
-publication for that exact version. Exceptional manual publication, a Docker MCP Registry pull
-request, Glama ownership, or new registry credentials still requires explicit owner approval for
-that specific external action.
+publication for that exact version. Exceptional manual publication, Glama ownership, or new registry
+credentials still require explicit owner approval for that specific external action.
 
 ## Public Baseline
 
@@ -115,61 +114,13 @@ Release PRs should create or update these fields together:
 - `server.json` top-level `version`.
 - `server.json` OCI package identifier tag, with no package-level `version` field.
 
-The staged Docker MCP Registry release is selected separately from official Registry releases.
-Keep `registry/docker-mcp/server.yaml` on an explicit image tag and matching full `source.commit`;
-update that pair only when preparing a separately approved Docker submission. Do not clear the
-source pin or advance the Docker entry automatically with `package.json.version`.
-
 ## Docker Hub distribution
 
 The Docker Hub workflow copies stable release images byte-for-byte from GHCR to
 `docker.io/enthouan/simplelogin-mcp`. Compare the index digest and the anonymous graph
 verification for both platforms in the Docker Hub `publish` job summary. The official MCP Registry and
-installation defaults use GHCR. Docker Hub distribution is independent of Docker MCP Catalog
-acceptance and Docker-managed building or signing. Closed issue #153 records the initial
+installation defaults use GHCR. Closed issue #153 records the initial
 publication, verified retry and public overview. [Backfill evidence](https://github.com/enthouan/simplelogin-mcp/issues/153#issuecomment-7149641781) · [Docker Hub publishing policy and recovery](dockerhub.md)
-
-## Docker MCP Registry
-
-Submission candidate files live under [registry/docker-mcp](../registry/docker-mcp):
-
-- `server.yaml`: Docker MCP Registry server configuration for the target versioned GHCR image.
-- `tools.json`: static tool summaries and argument metadata derived from `src/tools/catalog.ts`
-  and the registered input schemas; this avoids a Docker registry build-time tool-listing failure
-  when `SL_API_KEY` is not configured. Regenerate with `renderDockerMcpToolsJson()` and verify it
-  against the selected release's actual tool listing before changing the submitted metadata.
-- `readme.md`: short submission README that points users to the project documentation.
-
-The selected candidate is the self-provided `ghcr.io/enthouan/simplelogin-mcp:1.0.5` image and
-released source commit `810cdbaf161c085cfc7d5377d880cdd9ec92e848`. The Docker expectations in
-`test/registry.test.ts`, including the staged tools hash, deliberately follow neither
-`package.json.version` nor the current checkout's tool catalog automatically.
-See [the validation record](docker-mcp-validation.md) for the immutable digest, matching Docker Hub
-image, current Toolkit checks, and passing offline stdio health check. The owner approved this
-refresh from v1.0.2; [Docker PR #5609](https://github.com/docker/mcp-registry/pull/5609) tracks
-upstream checks and review. Docker Hub availability does not imply MCP Catalog acceptance.
-
-Submission workflow:
-
-1. Refresh Docker's contribution guide and check for an existing fork or submission.
-2. Copy the three staged files to `servers/simplelogin-mcp/` in a separate upstream checkout.
-3. Run upstream validation, community-image pull/tool processing, catalog generation, and unit
-   tests. Because `tools.json` bypasses runtime discovery, also initialize the exact image and
-   list its tools over MCP without calling the SimpleLogin API.
-4. Test the generated catalog with a uniquely named local Toolkit catalog/profile. Follow the
-   installed CLI's help; v0.44.1 uses `catalog create` and `profile create`, not the contribution
-   guide's legacy `catalog import`/`reset` commands. Never reset global catalogs or replace the
-   default profile for this test.
-5. Keep the self-provided GHCR path. Docker's
-   [contribution guide](https://github.com/docker/mcp-registry/blob/main/CONTRIBUTING.md), checked
-   on 2026-10-08, explicitly accepts an organization-provided image through `--image`. That
-   self-provided path uses the image directly and does not inherit Docker's enhanced build
-   guarantees. Publisher-generated provenance and SBOMs do not make it Docker-built, signed by
-   Docker, or Docker-maintained. Changing image ownership requires a separate owner decision.
-6. Present the exact upstream files, PR body, validation results, and credential status for
-   approval before creating the fork branch or upstream PR. Live account testing and sharing a
-   disposable review credential require separate explicit authorization. Keep the template's
-   credential-sharing checkbox unchecked until sharing actually occurs.
 
 ## Glama
 
