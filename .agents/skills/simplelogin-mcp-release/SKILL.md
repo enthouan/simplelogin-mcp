@@ -63,8 +63,8 @@ git tag --sort=-v:refname | head -20
 
 ## Version Prep
 
-Use the [shared release skill (v0.1.0)](https://github.com/enthouan/skills-mcp/blob/v0.1.0/release/SKILL.md)
-and its [complete release example](https://github.com/enthouan/skills-mcp/blob/v0.1.0/release/references/release-notes-example.md).
+Use the [shared release skill (v0.1.1)](https://github.com/enthouan/skills-mcp/blob/v0.1.1/release/SKILL.md)
+and its [complete release example](https://github.com/enthouan/skills-mcp/blob/v0.1.1/release/references/release-notes-example.md).
 
 For `vX.Y.Z`, update only release metadata unless the requested release needs other changes:
 
