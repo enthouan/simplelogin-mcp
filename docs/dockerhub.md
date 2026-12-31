@@ -4,7 +4,11 @@ GHCR is the primary distribution and the official MCP Registry points to its exa
 The secondary destination is `docker.io/enthouan/simplelogin-mcp`. Both registries serve
 `linux/amd64` and `linux/arm64` from the same index. Each exact version available in both registries
 has the same digest. Both `latest` tags follow successfully published builds of protected `main`.
-They can differ while Docker Hub approval or verification is pending.
+They can differ while Docker Hub verification is pending.
+
+Routine publication runs unattended. The initial setup and cutover steps below apply when
+enabling a destination. For a direct manual write, first
+[open a manual recovery window](#open-a-manual-recovery-window).
 
 ## Enable the destination
 
@@ -207,11 +211,16 @@ to validate the new path.
 
 ### First live Dependabot validation
 
-**Pending rollout and authorization.** Use one new eligible Dependabot squash that reaches
-GHCR `latest`. Record the PR, tested head, both required results, merge run, full squash SHA,
-dispatch run URL and original build number. Check the Docker summary against the squash, then
-record the `dockerhub / latest` deployment URL, reviewer, approval time and native offline
-smoke result. If superseded, record the skip and use the next eligible publication for parity.
+GitHub Actions [merged #190](https://github.com/enthouan/simplelogin-mcp/pull/190) and
+[release run 110](https://github.com/enthouan/simplelogin-mcp/actions/runs/49598187870)
+published the squash commit. The [Docker Hub job](https://github.com/enthouan/simplelogin-mcp/actions/runs/49598187870/job/152735411039)
+verified both public tags and passed the offline MCP smoke test without a manual approval.
+[Issue #181](https://github.com/enthouan/simplelogin-mcp/issues/181) records the verified digests.
+
+For a new check, select a Dependabot squash that still owns `latest`. Record the PR, tested head,
+required checks, merge run, full squash SHA, dispatch URL and original build number. Match the
+Docker summary to the squash. Record the deployment URL, any approval and the offline smoke
+result. If a newer build owns `latest`, verify that build separately.
 
 From the reviewed repository root with Node 24, set `SQUASH` and `DIGEST` to the confirmed
 commit and Docker job's pinned index digest. This read-only check uses anonymous pull tokens,
