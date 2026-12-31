@@ -17,6 +17,11 @@ minimumReleaseAgeExclude:
   - qs@6.16.0
   - fast-uri@3.1.6
 
+# Remove these overrides when SVGO accepts the patched selector packages.
+overrides:
+  'svgo@4.1.0>css-select': 7.0.0
+  'svgo@4.1.0>css-what': 8.1.0
+
 # Keep Starlight's search button name aligned with its visible label and shortcut.
 patchedDependencies:
   '@astrojs/starlight@0.42.8': patches/@astrojs__starlight@0.42.8.patch
