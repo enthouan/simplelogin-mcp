@@ -15,6 +15,9 @@ import {
   SettingsMutationError,
   type FetchLike,
 } from '../src/client/simplelogin.js';
+import { AliasOptionsSchema } from '../src/schemas/alias.js';
+import { jsonResult } from '../src/tools/helpers.js';
+import { logger } from '../src/logger.js';
 
 interface RecordedCall {
   url: URL;
@@ -1357,5 +1360,60 @@ describe('response validation', () => {
   it('propagates a ZodError when the payload is malformed', async () => {
     const { client } = stubClient(jsonResponse({ email: 'a@b.io' }));
     await expect(client.getUserInfo()).rejects.toBeInstanceOf(z.ZodError);
+  });
+
+  it('redacts exact keys and header sentinels from validated nested public values', async () => {
+    const apiKey = 'synthetic-output-secret-71';
+    const headerSecret = 'test-key';
+    const { client } = stubClient(
+      jsonResponse({
+        can_create: true,
+        prefix_suggestion: `Try ${apiKey}`,
+        suffixes: [
+          {
+            signed_suffix: apiKey,
+            suffix: 'ordinary.example.test',
+            is_custom: false,
+            is_premium: false,
+          },
+        ],
+        recommendation: {
+          alias: `Authorization: Bearer ${headerSecret}`,
+          hostname: `Authentication: ${headerSecret}`,
+        },
+        unknown_private: { key: apiKey },
+      }),
+      { apiKey },
+    );
+    const output = await client.getAliasOptions();
+    const result = jsonResult(AliasOptionsSchema, output);
+    const text = result.content?.[0]?.type === 'text' ? result.content[0].text : '';
+    const stderrWrite = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+
+    try {
+      logger.info('structured tool output', { result: result.structuredContent });
+      const logged = stderrWrite.mock.calls.map((call) => String(call[0])).join('\n');
+      expect(result.structuredContent).toMatchObject({
+        prefix_suggestion: 'Try [REDACTED]',
+        suffixes: [
+          {
+            signed_suffix: '[REDACTED]',
+            suffix: 'ordinary.example.test',
+          },
+        ],
+        recommendation: {
+          alias: 'Authorization: Bearer [REDACTED]',
+          hostname: 'Authentication: [REDACTED]',
+        },
+      });
+      expect(Object.keys(result.structuredContent.suffixes[0]!)).toContain('signed_suffix');
+      for (const secret of [apiKey, headerSecret]) {
+        expect(text).not.toContain(secret);
+        expect(logged).not.toContain(secret);
+      }
+      expect(text).toContain('ordinary.example.test');
+    } finally {
+      stderrWrite.mockRestore();
+    }
   });
 });

@@ -85,6 +85,11 @@ export type AliasDeleteResponse = z.infer<typeof AliasDeleteResponseSchema>;
  */
 export const AliasUpdateResponseSchema = z.unknown();
 
+/** The stable public result returned after a successful alias update. */
+export const AliasUpdateResultSchema = z.object({
+  ok: z.literal(true),
+});
+
 /**
  * One entry in an alias's activity log (GET /api/aliases/:id/activities). Distinct
  * from {@link AliasActivitySchema}, the trimmed `latest_activity` embedded in alias

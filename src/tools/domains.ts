@@ -10,6 +10,11 @@ import { z } from 'zod';
 import type { ToolRegistrar } from './index.js';
 import type { SimpleLoginClient } from '../client/simplelogin.js';
 import {
+  CustomDomainListResponseSchema,
+  CustomDomainTrashListResultSchema,
+  CustomDomainUpdateResponseSchema,
+} from '../schemas/domain.js';
+import {
   CUSTOM_DOMAIN_TRASH_DEFAULT_LIMIT,
   CUSTOM_DOMAIN_TRASH_MAX_LIMIT,
   toolAnnotations,
@@ -27,9 +32,11 @@ export function registerCustomDomainTools(server: ToolRegistrar, client: SimpleL
         'names, and receiving mailboxes. Pass a domain id as custom_domain_id in ' +
         'custom_domain_update or custom_domain_trash_list. For random-alias domain choices, ' +
         'use alias_domains_list.',
+      outputSchema: CustomDomainListResponseSchema,
       annotations: toolAnnotations('custom_domain_list'),
     },
-    (ctx) => runTool(() => client.listCustomDomains(ctx.mcpReq.signal)),
+    (ctx) =>
+      runTool(CustomDomainListResponseSchema, () => client.listCustomDomains(ctx.mcpReq.signal)),
   );
 
   server.registerTool(
@@ -69,10 +76,11 @@ export function registerCustomDomainTools(server: ToolRegistrar, client: SimpleL
           .optional()
           .describe("Replace the full set of mailboxes that receive the domain's mail, by id."),
       }),
+      outputSchema: CustomDomainUpdateResponseSchema,
       annotations: toolAnnotations('custom_domain_update'),
     },
     (args, ctx) =>
-      runTool(() =>
+      runTool(CustomDomainUpdateResponseSchema, () =>
         client.updateCustomDomain(
           args.custom_domain_id,
           {
@@ -119,10 +127,11 @@ export function registerCustomDomainTools(server: ToolRegistrar, client: SimpleL
             `Maximum deleted aliases to return; defaults to ${CUSTOM_DOMAIN_TRASH_DEFAULT_LIMIT}.`,
           ),
       }),
+      outputSchema: CustomDomainTrashListResultSchema,
       annotations: toolAnnotations('custom_domain_trash_list'),
     },
     (args, ctx) =>
-      runTool(async () => {
+      runTool(CustomDomainTrashListResultSchema, async () => {
         const pageId = args.page_id ?? 0;
         const limit = args.limit ?? CUSTOM_DOMAIN_TRASH_DEFAULT_LIMIT;
         const trash = await client.getCustomDomainTrash(args.custom_domain_id, ctx.mcpReq.signal);

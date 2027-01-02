@@ -5,10 +5,11 @@
  * catch drift between registered tools and public docs.
  */
 import { z, type ZodObject, type ZodRawShape } from 'zod';
+import { CUSTOM_DOMAIN_TRASH_MAX_LIMIT } from '../schemas/domain.js';
 
 export const LIST_PAGE_SIZE = 20;
 export const CUSTOM_DOMAIN_TRASH_DEFAULT_LIMIT = 100;
-export const CUSTOM_DOMAIN_TRASH_MAX_LIMIT = 500;
+export { CUSTOM_DOMAIN_TRASH_MAX_LIMIT };
 
 export interface ToolAnnotations {
   readOnlyHint: boolean;
@@ -36,6 +37,7 @@ export interface RegisteredToolMetadata {
   description: string;
   annotations: ToolAnnotations;
   inputSchema: ZodObject<ZodRawShape>;
+  outputSchema: z.ZodType;
   inputs: readonly ToolInputArgument[];
 }
 
@@ -335,6 +337,7 @@ export async function loadRegisteredToolMetadata(): Promise<
         description?: string;
         annotations?: ToolAnnotations;
         inputSchema?: ZodObject<ZodRawShape>;
+        outputSchema?: z.ZodType;
       },
     ): void {
       if (metadataByName.has(name)) throw new Error(`Duplicate registered tool: ${name}`);
@@ -343,6 +346,7 @@ export async function loadRegisteredToolMetadata(): Promise<
       if (!toolDescription) throw new Error(`Missing registered tool description: ${name}`);
 
       if (!options.annotations) throw new Error(`Missing registered tool annotations: ${name}`);
+      if (!options.outputSchema) throw new Error(`Missing registered output schema: ${name}`);
 
       const inputSchema = options.inputSchema ?? z.object({});
       const inputs = Object.entries(inputSchema.shape).map(([inputName, rawSchema]) => {
@@ -360,6 +364,7 @@ export async function loadRegisteredToolMetadata(): Promise<
         description: toolDescription,
         annotations: options.annotations,
         inputSchema,
+        outputSchema: options.outputSchema,
         inputs,
       });
     },
@@ -404,6 +409,8 @@ export async function renderToolCatalogMarkdown(): Promise<string> {
     'This is the public tool surface for `simplelogin-mcp`. Tool names are stable candidates for the 1.0 line.',
     '',
     'All tools interact with the configured SimpleLogin API, so their MCP `openWorldHint` is `true`. Read tools are marked read-only and idempotent. Permanent delete tools are marked destructive. State-setting updates such as mark-read and settings updates are marked idempotent. Mail-blocking or mail-routing state tools such as alias updates, enable/disable, block/unblock, and custom-domain routing updates are marked both idempotent and destructive.',
+    '',
+    'Successful calls return a schema-validated `structuredContent` value and the same value as pretty-printed JSON text. Only `alias_domains_list` returns an array. Modern clients receive the array directly. Legacy clients receive `{ result: [...] }` in `structuredContent`, while the JSON text stays an array. A top-level primitive would follow the same wrapping rule, including `false`, `0`, `""` and `null`. No current tool returns a primitive. Errors keep `isError: true` and include no structured success data.',
     '',
     '| Tool | Category | MCP annotations | Inputs | Bounds | Output |',
     '| ---- | -------- | --------------- | ------ | ------ | ------ |',

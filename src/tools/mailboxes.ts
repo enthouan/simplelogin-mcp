@@ -9,6 +9,12 @@
 import { z } from 'zod';
 import type { ToolRegistrar } from './index.js';
 import type { SimpleLoginClient } from '../client/simplelogin.js';
+import {
+  MailboxCreateResponseSchema,
+  MailboxDeleteResponseSchema,
+  MailboxListResponseSchema,
+  MailboxUpdateResponseSchema,
+} from '../schemas/mailbox.js';
 import { toolAnnotations } from './catalog.js';
 import { runTool } from './helpers.js';
 
@@ -21,9 +27,10 @@ export function registerMailboxTools(server: ToolRegistrar, client: SimpleLoginC
         "List the account's mailboxes (verified and unverified), each with its id, email, " +
         'default flag, alias count, and verification status. Use the returned ids as ' +
         'mailbox_ids when creating or updating aliases.',
+      outputSchema: MailboxListResponseSchema,
       annotations: toolAnnotations('mailbox_list'),
     },
-    (ctx) => runTool(() => client.listMailboxes(ctx.mcpReq.signal)),
+    (ctx) => runTool(MailboxListResponseSchema, () => client.listMailboxes(ctx.mcpReq.signal)),
   );
 
   server.registerTool(
@@ -42,9 +49,13 @@ export function registerMailboxTools(server: ToolRegistrar, client: SimpleLoginC
           .email()
           .describe('Address of the new mailbox; it receives the verification email.'),
       }),
+      outputSchema: MailboxCreateResponseSchema,
       annotations: toolAnnotations('mailbox_create'),
     },
-    (args, ctx) => runTool(() => client.createMailbox(args.email, ctx.mcpReq.signal)),
+    (args, ctx) =>
+      runTool(MailboxCreateResponseSchema, () =>
+        client.createMailbox(args.email, ctx.mcpReq.signal),
+      ),
   );
 
   server.registerTool(
@@ -76,10 +87,11 @@ export function registerMailboxTools(server: ToolRegistrar, client: SimpleLoginC
           .optional()
           .describe('Cancel a pending email change on this mailbox.'),
       }),
+      outputSchema: MailboxUpdateResponseSchema,
       annotations: toolAnnotations('mailbox_update'),
     },
     (args, ctx) =>
-      runTool(() =>
+      runTool(MailboxUpdateResponseSchema, () =>
         client.updateMailbox(
           args.mailbox_id,
           {
@@ -118,10 +130,11 @@ export function registerMailboxTools(server: ToolRegistrar, client: SimpleLoginC
           .literal(true)
           .describe('Must be set to true to confirm this permanent, irreversible deletion.'),
       }),
+      outputSchema: MailboxDeleteResponseSchema,
       annotations: toolAnnotations('mailbox_delete'),
     },
     (args, ctx) =>
-      runTool(() =>
+      runTool(MailboxDeleteResponseSchema, () =>
         client.deleteMailbox(
           args.mailbox_id,
           {

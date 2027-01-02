@@ -36,6 +36,7 @@ interface RegisteredToolOptions {
   description?: string;
   annotations?: ToolAnnotations;
   inputSchema?: { shape: Record<string, SchemaWithDescription> };
+  outputSchema?: SchemaWithDescription;
 }
 
 interface RegisteredTool {
@@ -154,6 +155,7 @@ describe('registered tool surface', () => {
       expect(tool.options.title?.trim(), `${tool.name} title`).toBeTruthy();
       expect(tool.options.description?.trim(), `${tool.name} description`).toBeTruthy();
       expect(tool.options.annotations).toEqual(catalogEntry.annotations);
+      expect(tool.options.outputSchema, `${tool.name} output schema`).toBeDefined();
 
       for (const [fieldName, schema] of Object.entries(tool.options.inputSchema?.shape ?? {})) {
         expect(schema.description?.trim(), `${tool.name}.${fieldName}`).toBeTruthy();
@@ -217,6 +219,9 @@ describe('registered tool surface', () => {
     for (const tool of tools) {
       expect(metadataByName.get(tool.name as ToolName)?.description, tool.name).toBe(
         tool.options.description?.trim(),
+      );
+      expect(metadataByName.get(tool.name as ToolName)?.outputSchema, tool.name).toBe(
+        tool.options.outputSchema,
       );
     }
   });
@@ -337,11 +342,11 @@ describe('registered tool surface', () => {
     const digest = createHash('sha256').update(stableJson(publicContract)).digest('hex');
     const interfaceOnly = publicContract.map(({ description: _description, ...tool }) => tool);
 
-    // Zod 4 Standard Schema input objects change only the schema dialect marker to draft 2020-12.
-    expect(digest).toBe('ee0abb68627bfd09d5b7e0730407345f2dc1ca42d0b2b6a729be5c1ccf5b465d');
-    // Top-level tool descriptions can evolve independently of the callable interface.
+    // Inputs stay unchanged; each tool adds a normalized public success output schema.
+    expect(digest).toBe('8302c8b94d6593c55669683dda1d36289fd2511e33e7bc45428f4f4aec5e9f1a');
+    // Descriptions can evolve independently. Output schema additions still change the callable interface.
     expect(createHash('sha256').update(stableJson(interfaceOnly)).digest('hex')).toBe(
-      '9e7fe957db154aa7a58879a282adaf1a5408aaa9a4f8ce9b30e71054176ffb9a',
+      'df752df40bf9f94bc08286bd8f1a78a70986c90b7e36fff372b2a4ffc2751bc8',
     );
   });
 

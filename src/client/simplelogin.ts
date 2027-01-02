@@ -19,7 +19,7 @@ import {
   customDomainTrashPath,
   notificationReadPath,
 } from '../constants.js';
-import { logger, redactSecrets } from '../logger.js';
+import { logger, redactPublicValue, redactSecrets } from '../logger.js';
 import {
   AliasSchema,
   AliasListResponseSchema,
@@ -959,8 +959,12 @@ export class SimpleLoginClient {
       throw new SimpleLoginAPIError(response.status, options.endpoint, message, parsedBody.body);
     }
 
-    // A ZodError here propagates to the tool layer.
-    return options.schema.parse(parsedBody.body);
+    // Parse first so unknown upstream fields cannot be traversed or exposed. The
+    // alias-update response is intentionally discarded by its caller, so leave its
+    // z.unknown() body untouched instead of walking an unbounded response tree.
+    const validatedBody = options.schema.parse(parsedBody.body);
+    if (options.schema instanceof z.ZodUnknown) return validatedBody;
+    return options.schema.parse(redactPublicValue(validatedBody, [this.apiKey]));
   }
 
   private throwIfCancelled(

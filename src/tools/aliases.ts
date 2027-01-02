@@ -7,6 +7,16 @@
 import { z } from 'zod';
 import type { ToolRegistrar } from './index.js';
 import type { SimpleLoginClient } from '../client/simplelogin.js';
+import {
+  AliasActivitiesResponseSchema,
+  AliasDeleteResponseSchema,
+  AliasListResponseSchema,
+  AliasOptionsSchema,
+  AliasSchema,
+  AliasToggleResponseSchema,
+  AliasUpdateResultSchema,
+} from '../schemas/alias.js';
+import { DomainListResponseSchema } from '../schemas/domain.js';
 import { toolAnnotations } from './catalog.js';
 import { runTool } from './helpers.js';
 
@@ -34,10 +44,11 @@ export function registerAliasTools(server: ToolRegistrar, client: SimpleLoginCli
           .describe('Return only aliases in this state. Mutually exclusive.'),
         query: z.string().optional().describe('Free-text search over alias email, note, and name.'),
       }),
+      outputSchema: AliasListResponseSchema,
       annotations: toolAnnotations('alias_list'),
     },
     (args, ctx) =>
-      runTool(() =>
+      runTool(AliasListResponseSchema, () =>
         client.listAliases(
           { pageId: args.page_id ?? 0, filter: args.filter, query: args.query },
           ctx.mcpReq.signal,
@@ -56,9 +67,10 @@ export function registerAliasTools(server: ToolRegistrar, client: SimpleLoginCli
       inputSchema: z.object({
         alias_id: z.number().int().describe('Numeric id of the alias to fetch.'),
       }),
+      outputSchema: AliasSchema,
       annotations: toolAnnotations('alias_get'),
     },
-    (args, ctx) => runTool(() => client.getAlias(args.alias_id, ctx.mcpReq.signal)),
+    (args, ctx) => runTool(AliasSchema, () => client.getAlias(args.alias_id, ctx.mcpReq.signal)),
   );
 
   server.registerTool(
@@ -80,10 +92,11 @@ export function registerAliasTools(server: ToolRegistrar, client: SimpleLoginCli
           .optional()
           .describe('Zero-based page number; 20 entries per page. Defaults to 0.'),
       }),
+      outputSchema: AliasActivitiesResponseSchema,
       annotations: toolAnnotations('alias_activity_list'),
     },
     (args, ctx) =>
-      runTool(() =>
+      runTool(AliasActivitiesResponseSchema, () =>
         client.listAliasActivities(
           { aliasId: args.alias_id, pageId: args.page_id ?? 0 },
           ctx.mcpReq.signal,
@@ -112,10 +125,11 @@ export function registerAliasTools(server: ToolRegistrar, client: SimpleLoginCli
           .optional()
           .describe('Website hostname this alias is created for (context only).'),
       }),
+      outputSchema: AliasSchema,
       annotations: toolAnnotations('alias_create_random'),
     },
     (args, ctx) =>
-      runTool(() =>
+      runTool(AliasSchema, () =>
         client.createRandomAlias(
           { mode: args.mode, note: args.note, hostname: args.hostname },
           ctx.mcpReq.signal,
@@ -153,10 +167,11 @@ export function registerAliasTools(server: ToolRegistrar, client: SimpleLoginCli
           .optional()
           .describe('Website hostname this alias is created for (context only).'),
       }),
+      outputSchema: AliasSchema,
       annotations: toolAnnotations('alias_create_custom'),
     },
     (args, ctx) =>
-      runTool(() =>
+      runTool(AliasSchema, () =>
         client.createCustomAlias(
           {
             aliasPrefix: args.alias_prefix,
@@ -200,10 +215,11 @@ export function registerAliasTools(server: ToolRegistrar, client: SimpleLoginCli
           .describe('Disable PGP on this alias even if a mailbox supports it.'),
         pinned: z.boolean().optional().describe('Pin or unpin the alias.'),
       }),
+      outputSchema: AliasUpdateResultSchema,
       annotations: toolAnnotations('alias_update'),
     },
     (args, ctx) =>
-      runTool(() =>
+      runTool(AliasUpdateResultSchema, () =>
         client.updateAlias(
           args.alias_id,
           {
@@ -233,9 +249,13 @@ export function registerAliasTools(server: ToolRegistrar, client: SimpleLoginCli
           .literal(true)
           .describe('Must be set to true to confirm this permanent, irreversible deletion.'),
       }),
+      outputSchema: AliasDeleteResponseSchema,
       annotations: toolAnnotations('alias_delete'),
     },
-    (args, ctx) => runTool(() => client.deleteAlias(args.alias_id, ctx.mcpReq.signal)),
+    (args, ctx) =>
+      runTool(AliasDeleteResponseSchema, () =>
+        client.deleteAlias(args.alias_id, ctx.mcpReq.signal),
+      ),
   );
 
   server.registerTool(
@@ -253,10 +273,13 @@ export function registerAliasTools(server: ToolRegistrar, client: SimpleLoginCli
           .boolean()
           .describe('Desired state: true to enable the alias, false to disable it.'),
       }),
+      outputSchema: AliasToggleResponseSchema,
       annotations: toolAnnotations('alias_set_enabled'),
     },
     (args, ctx) =>
-      runTool(() => client.setAliasEnabled(args.alias_id, args.enabled, ctx.mcpReq.signal)),
+      runTool(AliasToggleResponseSchema, () =>
+        client.setAliasEnabled(args.alias_id, args.enabled, ctx.mcpReq.signal),
+      ),
   );
 
   server.registerTool(
@@ -274,9 +297,11 @@ export function registerAliasTools(server: ToolRegistrar, client: SimpleLoginCli
           .optional()
           .describe('Website hostname to tailor the prefix suggestion.'),
       }),
+      outputSchema: AliasOptionsSchema,
       annotations: toolAnnotations('alias_options_get'),
     },
-    (args, ctx) => runTool(() => client.getAliasOptions(args.hostname, ctx.mcpReq.signal)),
+    (args, ctx) =>
+      runTool(AliasOptionsSchema, () => client.getAliasOptions(args.hostname, ctx.mcpReq.signal)),
   );
 
   server.registerTool(
@@ -288,8 +313,9 @@ export function registerAliasTools(server: ToolRegistrar, client: SimpleLoginCli
         'entries. Use domain for random_alias_default_domain in settings_update. Use ' +
         'custom_domain_list for domain IDs and settings, or alias_options_get for the ' +
         'signed_suffix needed by alias_create_custom.',
+      outputSchema: DomainListResponseSchema,
       annotations: toolAnnotations('alias_domains_list'),
     },
-    (ctx) => runTool(() => client.listDomains(ctx.mcpReq.signal)),
+    (ctx) => runTool(DomainListResponseSchema, () => client.listDomains(ctx.mcpReq.signal)),
   );
 }
