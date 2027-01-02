@@ -4,12 +4,15 @@
  * listing every offending variable so misconfiguration is obvious at startup.
  */
 import { z } from 'zod';
-import { isLoopbackHost } from './security.js';
+import { isIP } from 'node:net';
+import { isLoopbackHost, normalizeHostName } from './security.js';
 import { TOOL_NAMES, type ToolName } from './tools/catalog.js';
 
 const CONFIG_HINTS: Partial<Record<ConfigurationSetting, string>> = {
   TRANSPORT: 'set TRANSPORT to "stdio" for local MCP clients or "http" for the HTTP server.',
-  HOST: 'set HOST to a hostname or IP address; omit it to use the loopback default 127.0.0.1.',
+  HOST: 'set HOST to a hostname or IP address. For IPv6 loopback, use HOST=::1.',
+  MCP_ALLOWED_HOSTS:
+    'set MCP_ALLOWED_HOSTS to comma-separated bare hostnames or IPs. Do not include schemes or ports.',
   PORT: 'set PORT to an integer from 1 to 65535.',
   SL_API_URL: 'set SL_API_URL to an absolute http(s) URL such as https://app.simplelogin.io.',
   SL_API_KEY: 'set SL_API_KEY to a non-empty SimpleLogin API key.',
@@ -33,7 +36,12 @@ const ConfigSchema = z.object({
   // Default to loopback so a fresh HTTP deployment is reachable only from the local
   // machine. Binding a public/LAN interface (0.0.0.0, a specific IP) is an explicit,
   // deliberate change. See the exposure guard below.
-  HOST: z.string().min(1).default('127.0.0.1'),
+  HOST: z
+    .string()
+    .min(1)
+    .refine(isValidHostSetting)
+    .transform(normalizeBindHost)
+    .default('127.0.0.1'),
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
   SL_API_URL: z
     .string()
@@ -43,6 +51,7 @@ const ConfigSchema = z.object({
   SL_API_KEY: z.string().min(1, 'SL_API_KEY is required'),
   MCP_AUTH_TOKEN: optionalEnvString,
   MCP_ALLOWED_ORIGINS: optionalEnvString,
+  MCP_ALLOWED_HOSTS: optionalEnvString,
   SIMPLELOGIN_ENABLED_TOOLS: z.string().optional(),
   SIMPLELOGIN_DISABLED_TOOLS: z.string().optional(),
   ALLOW_UNAUTHENTICATED_EXPOSURE: boolEnv,
@@ -87,6 +96,8 @@ export interface AppConfig {
   mcpAuthToken?: string;
   /** Extra browser origins allowed to call POST /mcp, beyond loopback. */
   allowedOrigins: string[];
+  /** Additional bare Host names or IPs accepted by POST /mcp. */
+  allowedHosts: string[];
   /** Operator override: permit a non-loopback bind without MCP_AUTH_TOKEN. */
   allowUnauthenticatedExposure: boolean;
   requestTimeoutMs: number;
@@ -146,6 +157,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     apiKey: value.SL_API_KEY,
     mcpAuthToken: value.MCP_AUTH_TOKEN,
     allowedOrigins: parseOrigins(value.MCP_ALLOWED_ORIGINS),
+    allowedHosts: parseAllowedHosts(value.MCP_ALLOWED_HOSTS),
     allowUnauthenticatedExposure,
     requestTimeoutMs: value.SL_REQUEST_TIMEOUT_MS,
     selectedTools: resolveToolSelection(value),
@@ -193,10 +205,46 @@ function parseOrigins(raw: string | undefined): string[] {
     .filter((origin) => origin.length > 0);
 }
 
+function parseAllowedHosts(raw: string | undefined): string[] {
+  if (raw === undefined) return [];
+  const hosts: string[] = [];
+  const issues: ConfigurationIssue[] = [];
+  for (const [index, entry] of raw.split(',').entries()) {
+    const host = normalizeHostName(entry.trim());
+    if (!host) {
+      issues.push({
+        setting: 'MCP_ALLOWED_HOSTS',
+        reason: 'invalid',
+        position: index + 1,
+        message: 'invalid host name',
+      });
+    } else {
+      hosts.push(host);
+    }
+  }
+  if (issues.length) throw new ConfigurationError(issues);
+  return hosts;
+}
+
 function isHttpUrl(value: string): boolean {
   try {
     return ['http:', 'https:'].includes(new URL(value).protocol);
   } catch {
     return false;
   }
+}
+
+function isValidHostSetting(host: string): boolean {
+  if (!host.startsWith('[') && !host.endsWith(']')) return true;
+  return (
+    host.startsWith('[') &&
+    host.endsWith(']') &&
+    !host.includes('%') &&
+    isIP(host.slice(1, -1)) === 6
+  );
+}
+
+/** Node's listener expects an IPv6 address without the authority brackets. */
+function normalizeBindHost(host: string): string {
+  return host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host;
 }

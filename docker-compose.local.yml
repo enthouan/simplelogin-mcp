@@ -19,6 +19,7 @@
 # - NO_PROXY:- / no_proxy:-
 # - MCP_AUTH_TOKEN:-
 # - MCP_ALLOWED_ORIGINS:-
+# - MCP_ALLOWED_HOSTS:-
 # - ALLOW_UNAUTHENTICATED_EXPOSURE:-false
 # - SL_REQUEST_TIMEOUT_MS:-15000
 
@@ -66,6 +67,7 @@ services:
       - no_proxy=${no_proxy-${NO_PROXY:-}}
       - MCP_AUTH_TOKEN=${MCP_AUTH_TOKEN:-}
       - MCP_ALLOWED_ORIGINS=${MCP_ALLOWED_ORIGINS:-}
+      - MCP_ALLOWED_HOSTS=${MCP_ALLOWED_HOSTS:-}
       - ALLOW_UNAUTHENTICATED_EXPOSURE=${ALLOW_UNAUTHENTICATED_EXPOSURE:-false}
       - SL_REQUEST_TIMEOUT_MS=${SL_REQUEST_TIMEOUT_MS:-15000}
       # Inside the container the app must bind all interfaces, otherwise Docker's

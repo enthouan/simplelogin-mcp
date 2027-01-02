@@ -5,12 +5,11 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { Client } from '@modelcontextprotocol/client';
+import { InMemoryTransport, McpServer } from '@modelcontextprotocol/server';
 import prettier from 'prettier';
 import { describe, expect, it, vi } from 'vitest';
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { CallToolResult } from '@modelcontextprotocol/server';
 import { SimpleLoginClient, type FetchLike } from '../src/client/simplelogin.js';
 import { buildServer } from '../src/server.js';
 import {
@@ -36,14 +35,19 @@ interface RegisteredToolOptions {
   title?: string;
   description?: string;
   annotations?: ToolAnnotations;
-  inputSchema?: Record<string, SchemaWithDescription>;
+  inputSchema?: { shape: Record<string, SchemaWithDescription> };
 }
 
 interface RegisteredTool {
   name: string;
   options: RegisteredToolOptions;
-  handler: (args: Record<string, unknown>) => Promise<CallToolResult> | CallToolResult;
+  handler: (
+    args: Record<string, unknown>,
+    ctx: { mcpReq: { signal: AbortSignal } },
+  ) => Promise<CallToolResult> | CallToolResult;
 }
+
+const toolContext = { mcpReq: { signal: new AbortController().signal } };
 
 function captureRegisteredTools(client: Record<string, unknown> = {}): RegisteredTool[] {
   const tools: RegisteredTool[] = [];
@@ -151,7 +155,7 @@ describe('registered tool surface', () => {
       expect(tool.options.description?.trim(), `${tool.name} description`).toBeTruthy();
       expect(tool.options.annotations).toEqual(catalogEntry.annotations);
 
-      for (const [fieldName, schema] of Object.entries(tool.options.inputSchema ?? {})) {
+      for (const [fieldName, schema] of Object.entries(tool.options.inputSchema?.shape ?? {})) {
         expect(schema.description?.trim(), `${tool.name}.${fieldName}`).toBeTruthy();
       }
     }
@@ -194,11 +198,13 @@ describe('registered tool surface', () => {
 
     expect([...inputsByName.keys()]).toEqual(TOOL_NAMES);
     for (const tool of tools) {
-      const expected = Object.entries(tool.options.inputSchema ?? {}).map(([name, schema]) => ({
-        name,
-        required: !schema.safeParse(undefined).success,
-        description: schema.description?.trim(),
-      }));
+      const expected = Object.entries(tool.options.inputSchema?.shape ?? {}).map(
+        ([name, schema]) => ({
+          name,
+          required: !schema.safeParse(undefined).success,
+          description: schema.description?.trim(),
+        }),
+      );
       expect(inputsByName.get(tool.name as ToolName), tool.name).toEqual(expected);
     }
   });
@@ -309,7 +315,7 @@ describe('registered tool surface', () => {
         client.callTool({ name, arguments: args }),
       );
       expect(result.isError).not.toBe(true);
-      expect(JSON.parse(textOf(result as CallToolResult))).toEqual(expected);
+      expect(JSON.parse(textOf(result))).toEqual(expected);
       expect(TOOL_CATALOG.find((tool) => tool.name === name)?.output).toBe(summary);
     },
   );
@@ -331,11 +337,11 @@ describe('registered tool surface', () => {
     const digest = createHash('sha256').update(stableJson(publicContract)).digest('hex');
     const interfaceOnly = publicContract.map(({ description: _description, ...tool }) => tool);
 
-    // Update only after reviewing the complete listTools contract as an intentional public change.
-    expect(digest).toBe('b17b3a351ac1bd209240c8f9bfe27b514bb1365133f64bd66f7298c6e39eb663');
+    // Zod 4 Standard Schema input objects change only the schema dialect marker to draft 2020-12.
+    expect(digest).toBe('ee0abb68627bfd09d5b7e0730407345f2dc1ca42d0b2b6a729be5c1ccf5b465d');
     // Top-level tool descriptions can evolve independently of the callable interface.
     expect(createHash('sha256').update(stableJson(interfaceOnly)).digest('hex')).toBe(
-      '4eaac282573d8328fef7abf7db99e3d915c40effe79eafa178cb28448ee77b9f',
+      '9e7fe957db154aa7a58879a282adaf1a5408aaa9a4f8ce9b30e71054176ffb9a',
     );
   });
 
@@ -471,7 +477,7 @@ describe('paginated and bounded reads', () => {
       'notification_list',
     ]) {
       const tool = toolByName(tools, toolName);
-      const pageSchema = tool.options.inputSchema?.['page_id'];
+      const pageSchema = tool.options.inputSchema?.shape['page_id'];
       expect(pageSchema, `${toolName}.page_id`).toBeTruthy();
       expect(pageSchema?.description, `${toolName}.page_id description`).toContain('Defaults to 0');
       expect(pageSchema?.description, `${toolName}.page_id description`).toContain(
@@ -485,11 +491,11 @@ describe('paginated and bounded reads', () => {
   it('documents page_id, limit, and bounds for the locally paged trash tool', () => {
     const tool = toolByName(captureRegisteredTools(), 'custom_domain_trash_list');
 
-    const pageSchema = tool.options.inputSchema?.['page_id'];
+    const pageSchema = tool.options.inputSchema?.shape['page_id'];
     expect(pageSchema, 'custom_domain_trash_list.page_id').toBeTruthy();
     expect(pageSchema?.description).toContain('defaults to 0');
 
-    const limitSchema = tool.options.inputSchema?.['limit'];
+    const limitSchema = tool.options.inputSchema?.shape['limit'];
     expect(limitSchema, 'custom_domain_trash_list.limit').toBeTruthy();
     expect(limitSchema?.description).toContain(`${CUSTOM_DOMAIN_TRASH_DEFAULT_LIMIT}`);
 
@@ -520,10 +526,10 @@ describe('paginated and bounded reads', () => {
       },
     });
 
-    await toolByName(tools, 'alias_list').handler({});
-    await toolByName(tools, 'alias_activity_list').handler({ alias_id: 7 });
-    await toolByName(tools, 'contact_list').handler({ alias_id: 7 });
-    await toolByName(tools, 'notification_list').handler({});
+    await toolByName(tools, 'alias_list').handler({}, toolContext);
+    await toolByName(tools, 'alias_activity_list').handler({ alias_id: 7 }, toolContext);
+    await toolByName(tools, 'contact_list').handler({ alias_id: 7 }, toolContext);
+    await toolByName(tools, 'notification_list').handler({}, toolContext);
     await toolByName(
       captureRegisteredTools({
         getCustomDomainTrash: (customDomainId: number) => {
@@ -532,7 +538,7 @@ describe('paginated and bounded reads', () => {
         },
       }),
       'custom_domain_trash_list',
-    ).handler({ custom_domain_id: 3 });
+    ).handler({ custom_domain_id: 3 }, toolContext);
 
     expect(calls['alias_list']).toEqual([{ pageId: 0, filter: undefined, query: undefined }]);
     expect(calls['alias_activity_list']).toEqual([{ aliasId: 7, pageId: 0 }]);
@@ -553,9 +559,10 @@ describe('paginated and bounded reads', () => {
       },
     });
 
-    const result = await toolByName(tools, 'custom_domain_trash_list').handler({
-      custom_domain_id: 3,
-    });
+    const result = await toolByName(tools, 'custom_domain_trash_list').handler(
+      { custom_domain_id: 3 },
+      toolContext,
+    );
     const payload = JSON.parse(textOf(result)) as {
       aliases: unknown[];
       page_id: number;
@@ -583,11 +590,10 @@ describe('paginated and bounded reads', () => {
       getCustomDomainTrash: () => Promise.resolve({ aliases }),
     });
 
-    const result = await toolByName(tools, 'custom_domain_trash_list').handler({
-      custom_domain_id: 3,
-      page_id: 1,
-      limit: 2,
-    });
+    const result = await toolByName(tools, 'custom_domain_trash_list').handler(
+      { custom_domain_id: 3, page_id: 1, limit: 2 },
+      toolContext,
+    );
     const payload = JSON.parse(textOf(result)) as {
       aliases: typeof aliases;
       page_id: number;

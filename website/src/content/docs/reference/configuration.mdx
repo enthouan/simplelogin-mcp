@@ -98,10 +98,17 @@ names](../../getting-started/clients/#verify-the-connection-safely).
 | -------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `MCP_AUTH_TOKEN`                 | —       | Requires `Authorization: Bearer <token>` on `POST /mcp`. Mandatory for non-loopback HTTP binds unless the unsafe override is explicit.                                 |
 | `MCP_ALLOWED_ORIGINS`            | —       | Comma-separated additional browser origins allowed to call `POST /mcp`. Loopback origins are always accepted.                                                          |
+| `MCP_ALLOWED_HOSTS`              | —       | Comma-separated bare hostnames or IPs accepted in `Host`. Loopback hosts and the concrete bind host are accepted automatically.                                        |
 | `ALLOW_UNAUTHENTICATED_EXPOSURE` | `false` | Allows a non-loopback bind without `MCP_AUTH_TOKEN`. Accepts `true`, `false`, `1`, or `0`. Use only when another layer already authenticates or isolates the endpoint. |
 
 `MCP_ALLOWED_ORIGINS` performs an origin check. It does not add CORS response headers, answer
 preflight requests, encrypt traffic, or replace `MCP_AUTH_TOKEN`.
+
+`MCP_ALLOWED_HOSTS` is a separate Host-header allowlist. List a reverse-proxy hostname or a service
+hostname that clients use to reach the server. Do not include a scheme or port. Request Host ports
+must be from 1 through 65535. Wildcard binds such as `0.0.0.0` and `::` never permit wildcard Host
+values or trust arbitrary names. Forwarded Host headers are not trusted, so configure the proxy to
+pass the expected Host explicitly.
 
 <Aside type="danger" title="Public plain HTTP is not safe">
   For LAN or internet access, keep `MCP_AUTH_TOKEN` enabled and terminate TLS at a reverse proxy.

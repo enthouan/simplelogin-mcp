@@ -55,13 +55,15 @@
   "packageManager": "pnpm@11.5.1",
   "dependencies": {
     "@hono/node-server": "^2.2.0",
-    "@modelcontextprotocol/sdk": "^1.32.3",
+    "@modelcontextprotocol/client": "^2.6.0",
+    "@modelcontextprotocol/server": "^2.6.0",
     "hono": "^4.13.28",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
     "@eslint/js": "^10.0.1",
+    "@modelcontextprotocol/core": "^2.6.0",
     "@playwright/test": "^1.66.1",
     "@types/node": "^24.19.5",
     "cross-env": "10.1.0",

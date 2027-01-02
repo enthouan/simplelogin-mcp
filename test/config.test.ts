@@ -20,6 +20,7 @@ describe('loadConfig', () => {
       apiKey: 'key-123',
       mcpAuthToken: undefined,
       allowedOrigins: [],
+      allowedHosts: [],
       allowUnauthenticatedExposure: false,
       requestTimeoutMs: 15000,
       selectedTools: new Set(TOOL_NAMES),
@@ -37,6 +38,7 @@ describe('loadConfig', () => {
           SL_API_URL: 'https://sl.example.com',
           MCP_AUTH_TOKEN: 'tok',
           MCP_ALLOWED_ORIGINS: 'https://a.example.com, https://b.example.com',
+          MCP_ALLOWED_HOSTS: 'proxy.example.com, [2001:db8::1]',
           ALLOW_UNAUTHENTICATED_EXPOSURE: 'true',
           SL_REQUEST_TIMEOUT_MS: '5000',
           SIMPLELOGIN_ENABLED_TOOLS: 'alias_get,alias_list',
@@ -51,6 +53,7 @@ describe('loadConfig', () => {
       apiKey: 'key-123',
       mcpAuthToken: 'tok',
       allowedOrigins: ['https://a.example.com', 'https://b.example.com'],
+      allowedHosts: ['proxy.example.com', '2001:db8::1'],
       allowUnauthenticatedExposure: true,
       requestTimeoutMs: 5000,
       selectedTools: new Set(['alias_list']),
@@ -202,6 +205,16 @@ describe('loadConfig', () => {
     it('allows the loopback default with no token', () => {
       expect(loadConfig(env({ SL_API_KEY: 'k' })).host).toBe('127.0.0.1');
     });
+
+    it('normalizes bracketed IPv6 bind addresses before they reach the listener', () => {
+      expect(loadConfig(env({ SL_API_KEY: 'k', HOST: '[::1]' })).host).toBe('::1');
+    });
+
+    it('rejects malformed bracketed IPv6 bind addresses without echoing the value', () => {
+      expect(() => loadConfig(env({ SL_API_KEY: 'k', HOST: '[localhost]' }))).toThrowError(
+        /HOST: set HOST to a hostname or IP address/,
+      );
+    });
   });
 
   it('rejects an invalid boolean for ALLOW_UNAUTHENTICATED_EXPOSURE', () => {
@@ -237,6 +250,12 @@ describe('loadConfig', () => {
     expect(() => loadConfig(env({ SL_API_KEY: 'k', PORT: '0' }))).toThrowError(/PORT/);
   });
 
+  it('rejects wildcard, scoped, or malformed entries in the Host allowlist with positions', () => {
+    expect(() =>
+      loadConfig(env({ SL_API_KEY: 'k', MCP_ALLOWED_HOSTS: 'proxy.example.test,0.0.0.0,::1%1' })),
+    ).toThrowError(/MCP_ALLOWED_HOSTS: invalid host name at position 2[\s\S]*position 3/);
+  });
+
   it('rejects a request timeout above the AbortSignal timeout range', () => {
     expect(() =>
       loadConfig(env({ SL_API_KEY: 'k', SL_REQUEST_TIMEOUT_MS: '5000000000' })),
@@ -252,6 +271,12 @@ describe('loadConfig', () => {
   it('rejects a non-URL API base', () => {
     expect(() => loadConfig(env({ SL_API_KEY: 'k', SL_API_URL: 'not-a-url' }))).toThrowError(
       /SL_API_URL/,
+    );
+  });
+
+  it('treats a trailing-dot localhost bind as exposed and requires authentication', () => {
+    expect(() => loadConfig(env({ SL_API_KEY: 'k', HOST: 'localhost.' }))).toThrowError(
+      /non-loopback HTTP bind requires authentication/,
     );
   });
 

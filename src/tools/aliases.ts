@@ -21,7 +21,7 @@ export function registerAliasTools(server: ToolRegistrar, client: SimpleLoginCli
         'results, up to 20 per page. Returns { aliases: [...] }, with an empty array when the ' +
         'page has no matches. Use a numeric id as alias_id in alias_get, contact_list, ' +
         'alias_activity_list, or alias mutations.',
-      inputSchema: {
+      inputSchema: z.object({
         page_id: z
           .number()
           .int()
@@ -33,12 +33,15 @@ export function registerAliasTools(server: ToolRegistrar, client: SimpleLoginCli
           .optional()
           .describe('Return only aliases in this state. Mutually exclusive.'),
         query: z.string().optional().describe('Free-text search over alias email, note, and name.'),
-      },
+      }),
       annotations: toolAnnotations('alias_list'),
     },
-    (args) =>
+    (args, ctx) =>
       runTool(() =>
-        client.listAliases({ pageId: args.page_id ?? 0, filter: args.filter, query: args.query }),
+        client.listAliases(
+          { pageId: args.page_id ?? 0, filter: args.filter, query: args.query },
+          ctx.mcpReq.signal,
+        ),
       ),
   );
 
@@ -50,12 +53,12 @@ export function registerAliasTools(server: ToolRegistrar, client: SimpleLoginCli
         'Fetch one SimpleLogin alias when you already know its numeric alias_id. Returns the ' +
         'same alias object shape as the entries in alias_list. Use alias_list to find an alias ' +
         'by email, note, or name.',
-      inputSchema: {
+      inputSchema: z.object({
         alias_id: z.number().int().describe('Numeric id of the alias to fetch.'),
-      },
+      }),
       annotations: toolAnnotations('alias_get'),
     },
-    (args) => runTool(() => client.getAlias(args.alias_id)),
+    (args, ctx) => runTool(() => client.getAlias(args.alias_id, ctx.mcpReq.signal)),
   );
 
   server.registerTool(
@@ -68,7 +71,7 @@ export function registerAliasTools(server: ToolRegistrar, client: SimpleLoginCli
         'or bounced), the from/to addresses, a Unix timestamp, and the reverse-alias address for ' +
         'replies. Use page_id for pagination (starts at 0); the per-page cap keeps responses ' +
         'bounded, so page through rather than expecting the full history in one call.',
-      inputSchema: {
+      inputSchema: z.object({
         alias_id: z.number().int().describe('Numeric id of the alias whose activity to list.'),
         page_id: z
           .number()
@@ -76,12 +79,15 @@ export function registerAliasTools(server: ToolRegistrar, client: SimpleLoginCli
           .min(0)
           .optional()
           .describe('Zero-based page number; 20 entries per page. Defaults to 0.'),
-      },
+      }),
       annotations: toolAnnotations('alias_activity_list'),
     },
-    (args) =>
+    (args, ctx) =>
       runTool(() =>
-        client.listAliasActivities({ aliasId: args.alias_id, pageId: args.page_id ?? 0 }),
+        client.listAliasActivities(
+          { aliasId: args.alias_id, pageId: args.page_id ?? 0 },
+          ctx.mcpReq.signal,
+        ),
       ),
   );
 
@@ -95,7 +101,7 @@ export function registerAliasTools(server: ToolRegistrar, client: SimpleLoginCli
         'You can supply a note and website hostname. Use alias_create_custom to choose a ' +
         'prefix and suffix. Returns an alias object with its email address and numeric id ' +
         'for follow-up calls such as alias_get.',
-      inputSchema: {
+      inputSchema: z.object({
         mode: z
           .enum(['uuid', 'word'])
           .optional()
@@ -105,12 +111,15 @@ export function registerAliasTools(server: ToolRegistrar, client: SimpleLoginCli
           .string()
           .optional()
           .describe('Website hostname this alias is created for (context only).'),
-      },
+      }),
       annotations: toolAnnotations('alias_create_random'),
     },
-    (args) =>
+    (args, ctx) =>
       runTool(() =>
-        client.createRandomAlias({ mode: args.mode, note: args.note, hostname: args.hostname }),
+        client.createRandomAlias(
+          { mode: args.mode, note: args.note, hostname: args.hostname },
+          ctx.mcpReq.signal,
+        ),
       ),
   );
 
@@ -124,7 +133,7 @@ export function registerAliasTools(server: ToolRegistrar, client: SimpleLoginCli
         'Check can_create before submitting. Creation can still fail if the suffix expires or ' +
         'the address is taken. Returns an alias object with its email address and numeric id ' +
         'for follow-up calls such as alias_get.',
-      inputSchema: {
+      inputSchema: z.object({
         alias_prefix: z
           .string()
           .min(1)
@@ -143,19 +152,22 @@ export function registerAliasTools(server: ToolRegistrar, client: SimpleLoginCli
           .string()
           .optional()
           .describe('Website hostname this alias is created for (context only).'),
-      },
+      }),
       annotations: toolAnnotations('alias_create_custom'),
     },
-    (args) =>
+    (args, ctx) =>
       runTool(() =>
-        client.createCustomAlias({
-          aliasPrefix: args.alias_prefix,
-          signedSuffix: args.signed_suffix,
-          mailboxIds: args.mailbox_ids,
-          note: args.note,
-          name: args.name,
-          hostname: args.hostname,
-        }),
+        client.createCustomAlias(
+          {
+            aliasPrefix: args.alias_prefix,
+            signedSuffix: args.signed_suffix,
+            mailboxIds: args.mailbox_ids,
+            note: args.note,
+            name: args.name,
+            hostname: args.hostname,
+          },
+          ctx.mcpReq.signal,
+        ),
       ),
   );
 
@@ -169,7 +181,7 @@ export function registerAliasTools(server: ToolRegistrar, client: SimpleLoginCli
         'exclusive, and an empty patch is rejected before contacting SimpleLogin. Replacing ' +
         'mailboxes can stop future delivery to removed mailboxes. Returns { ok: true } on ' +
         'success. Use alias_get to read the alias back or alias_set_enabled to enable or disable it.',
-      inputSchema: {
+      inputSchema: z.object({
         alias_id: z.number().int().describe('Numeric id of the alias to update.'),
         note: z.string().optional().describe('Replace the alias note.'),
         name: z.string().optional().describe('Replace the alias display name.'),
@@ -187,19 +199,23 @@ export function registerAliasTools(server: ToolRegistrar, client: SimpleLoginCli
           .optional()
           .describe('Disable PGP on this alias even if a mailbox supports it.'),
         pinned: z.boolean().optional().describe('Pin or unpin the alias.'),
-      },
+      }),
       annotations: toolAnnotations('alias_update'),
     },
-    (args) =>
+    (args, ctx) =>
       runTool(() =>
-        client.updateAlias(args.alias_id, {
-          note: args.note,
-          name: args.name,
-          mailboxId: args.mailbox_id,
-          mailboxIds: args.mailbox_ids,
-          disablePgp: args.disable_pgp,
-          pinned: args.pinned,
-        }),
+        client.updateAlias(
+          args.alias_id,
+          {
+            note: args.note,
+            name: args.name,
+            mailboxId: args.mailbox_id,
+            mailboxIds: args.mailbox_ids,
+            disablePgp: args.disable_pgp,
+            pinned: args.pinned,
+          },
+          ctx.mcpReq.signal,
+        ),
       ),
   );
 
@@ -211,15 +227,15 @@ export function registerAliasTools(server: ToolRegistrar, client: SimpleLoginCli
         'Permanently delete a SimpleLogin alias by id. This cannot be undone; mail sent to the ' +
         'address afterwards is rejected. Prefer alias_set_enabled with enabled=false to merely ' +
         'disable an alias. Requires confirm=true as an explicit acknowledgement of the deletion.',
-      inputSchema: {
+      inputSchema: z.object({
         alias_id: z.number().int().describe('Numeric id of the alias to delete.'),
         confirm: z
           .literal(true)
           .describe('Must be set to true to confirm this permanent, irreversible deletion.'),
-      },
+      }),
       annotations: toolAnnotations('alias_delete'),
     },
-    (args) => runTool(() => client.deleteAlias(args.alias_id)),
+    (args, ctx) => runTool(() => client.deleteAlias(args.alias_id, ctx.mcpReq.signal)),
   );
 
   server.registerTool(
@@ -231,15 +247,16 @@ export function registerAliasTools(server: ToolRegistrar, client: SimpleLoginCli
         'silently blocks incoming mail. Setting an alias to its current state leaves it as is. ' +
         'Returns { enabled } with the resulting state. Use alias_update to change metadata, ' +
         'mailbox routing, PGP, or pinned state.',
-      inputSchema: {
+      inputSchema: z.object({
         alias_id: z.number().int().describe('Numeric id of the alias to update.'),
         enabled: z
           .boolean()
           .describe('Desired state: true to enable the alias, false to disable it.'),
-      },
+      }),
       annotations: toolAnnotations('alias_set_enabled'),
     },
-    (args) => runTool(() => client.setAliasEnabled(args.alias_id, args.enabled)),
+    (args, ctx) =>
+      runTool(() => client.setAliasEnabled(args.alias_id, args.enabled, ctx.mcpReq.signal)),
   );
 
   server.registerTool(
@@ -251,15 +268,15 @@ export function registerAliasTools(server: ToolRegistrar, client: SimpleLoginCli
         'aliases (can_create), a prefix suggestion, and the list of available suffixes — each ' +
         'with the signed_suffix required by alias_create_custom. Pass the target website ' +
         'hostname to tailor the suggestion.',
-      inputSchema: {
+      inputSchema: z.object({
         hostname: z
           .string()
           .optional()
           .describe('Website hostname to tailor the prefix suggestion.'),
-      },
+      }),
       annotations: toolAnnotations('alias_options_get'),
     },
-    (args) => runTool(() => client.getAliasOptions(args.hostname)),
+    (args, ctx) => runTool(() => client.getAliasOptions(args.hostname, ctx.mcpReq.signal)),
   );
 
   server.registerTool(
@@ -273,6 +290,6 @@ export function registerAliasTools(server: ToolRegistrar, client: SimpleLoginCli
         'signed_suffix needed by alias_create_custom.',
       annotations: toolAnnotations('alias_domains_list'),
     },
-    () => runTool(() => client.listDomains()),
+    (ctx) => runTool(() => client.listDomains(ctx.mcpReq.signal)),
   );
 }

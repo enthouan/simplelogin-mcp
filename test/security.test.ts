@@ -4,7 +4,13 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import { logger, redactForLog, redactSecrets } from '../src/logger.js';
-import { isAllowedOrigin, isLoopbackHost } from '../src/security.js';
+import {
+  isAllowedHost,
+  isAllowedOrigin,
+  isLoopbackHost,
+  normalizeHostName,
+  parseHostAuthority,
+} from '../src/security.js';
 
 describe('isLoopbackHost', () => {
   it('treats localhost, 127.0.0.0/8, and ::1 as loopback', () => {
@@ -14,9 +20,64 @@ describe('isLoopbackHost', () => {
   });
 
   it('treats wildcard and routable addresses as non-loopback', () => {
-    for (const host of ['0.0.0.0', '::', '192.168.1.10', '10.0.0.5', 'example.com']) {
+    for (const host of [
+      'localhost.',
+      '0.0.0.0',
+      '::',
+      '127.999.0.1',
+      '192.168.1.10',
+      '10.0.0.5',
+      'example.com',
+    ]) {
       expect(isLoopbackHost(host)).toBe(false);
     }
+  });
+});
+
+describe('Host validation', () => {
+  it('normalizes concrete hostnames and IPv6 without allowing wildcards or scoped IPv6', () => {
+    expect(normalizeHostName('Example.COM.')).toBe('example.com');
+    expect(normalizeHostName('[2001:0db8:0:0::1]')).toBe('2001:db8::1');
+    for (const host of [
+      '0.0.0.0',
+      '0.0.0.0.',
+      '::',
+      '[::]',
+      '[localhost]',
+      '[127.0.0.1]',
+      '::1%1',
+    ]) {
+      expect(normalizeHostName(host), host).toBeUndefined();
+    }
+  });
+
+  it('accepts only one valid Host authority with valid optional ports', () => {
+    expect(parseHostAuthority('localhost:3000')).toBe('localhost');
+    expect(parseHostAuthority('[::1]:65535')).toBe('::1');
+    for (const authority of [
+      undefined,
+      '',
+      'localhost:',
+      'localhost:0',
+      'localhost:65536',
+      '::1',
+      'user@localhost',
+      'localhost/path',
+      'localhost,evil.test',
+    ]) {
+      expect(parseHostAuthority(authority), String(authority)).toBeUndefined();
+    }
+  });
+
+  it('allows loopback and the concrete or explicitly configured host only', () => {
+    expect(isAllowedHost('localhost:3000', '0.0.0.0', [])).toBe(true);
+    expect(isAllowedHost('127.0.0.1', '0.0.0.0', [])).toBe(true);
+    expect(isAllowedHost('service.internal:3000', '0.0.0.0', ['service.internal'])).toBe(true);
+    expect(isAllowedHost('proxy.example.test', '127.0.0.1', [])).toBe(false);
+    expect(isAllowedHost('proxy.example.test', '127.0.0.1', ['proxy.example.test'])).toBe(true);
+    expect(isAllowedHost('0.0.0.0', '0.0.0.0', [])).toBe(false);
+    expect(isAllowedHost('localhost.', '127.0.0.1', [])).toBe(false);
+    expect(isAllowedHost('localhost.', 'localhost.', [])).toBe(true);
   });
 });
 
@@ -34,6 +95,32 @@ describe('isAllowedOrigin', () => {
 
   it('allows explicitly configured origins', () => {
     expect(isAllowedOrigin('https://mcp.example.com', ['https://mcp.example.com'])).toBe(true);
+  });
+
+  it('retains syntactically valid exact extension origins and default-port entries', () => {
+    expect(
+      isAllowedOrigin('chrome-extension://abcdefghijklmnopqrstuvwxyzabcdef', [
+        'chrome-extension://abcdefghijklmnopqrstuvwxyzabcdef',
+      ]),
+    ).toBe(true);
+    expect(isAllowedOrigin('http://localhost:80', ['http://localhost:80'])).toBe(true);
+    expect(isAllowedOrigin('https://example.test:443', ['https://example.test:443'])).toBe(true);
+  });
+
+  it('rejects malformed loopback origins with credentials, paths, queries, or fragments', () => {
+    for (const origin of [
+      '',
+      'http://user@localhost',
+      'http://localhost/path',
+      'http://localhost/',
+      'http://localhost?x=1',
+      'http://localhost#fragment',
+      'http://localhost:0',
+      'http://localhost:65536',
+      'http://localhost.',
+    ]) {
+      expect(isAllowedOrigin(origin, [])).toBe(false);
+    }
   });
 
   it('rejects non-http(s) and malformed origins', () => {

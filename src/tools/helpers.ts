@@ -5,7 +5,7 @@
  * readable message (including Zod field/issue detail and API status/endpoint).
  */
 import { z } from 'zod';
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { CallToolResult } from '@modelcontextprotocol/server';
 import { SimpleLoginAPIError } from '../client/simplelogin.js';
 import { redactSecrets } from '../logger.js';
 

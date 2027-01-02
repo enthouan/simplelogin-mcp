@@ -1,3 +1,5 @@
+import { isIP } from 'node:net';
+
 /**
  * @module security
  * Pure, side-effect-free predicates that decide whether an HTTP bind address or a
@@ -14,7 +16,90 @@
 export function isLoopbackHost(host: string): boolean {
   const h = host.trim().toLowerCase().replace(/^\[/, '').replace(/\]$/, '');
   if (h === 'localhost' || h === '::1') return true;
-  return /^127(?:\.\d{1,3}){3}$/.test(h);
+  return isIP(h) === 4 && Number(h.split('.')[0]) === 127;
+}
+
+/** Normalize an allowlisted host name or IP literal, or reject malformed input. */
+export function normalizeHostName(hostname: string): string | undefined {
+  if (hostname.length === 0 || hostname.trim() !== hostname) return undefined;
+  let host = hostname;
+  if (host.startsWith('[') || host.endsWith(']')) {
+    if (!host.startsWith('[') || !host.endsWith(']')) return undefined;
+    host = host.slice(1, -1);
+    if (isIP(host) !== 6) return undefined;
+  }
+  if (host.length === 0 || host.includes('%')) return undefined;
+  if (isIP(host) === 6) {
+    const canonical = new URL(`http://[${host}]`).hostname.slice(1, -1).toLowerCase();
+    return canonical === '::' ? undefined : canonical;
+  }
+  if (host.includes(':') || /[^A-Za-z0-9.-]/.test(host)) return undefined;
+
+  const normalized = host.toLowerCase().replace(/\.$/, '');
+  if (normalized.length === 0 || normalized.length > 253) return undefined;
+  if (normalized === '0.0.0.0') return undefined;
+  if (isIP(normalized) === 4) return normalized;
+  if (/^[0-9.]+$/.test(normalized)) return undefined;
+  const labels = normalized.split('.');
+  if (
+    labels.some(
+      (label) =>
+        label.length === 0 || label.length > 63 || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label),
+    )
+  ) {
+    return undefined;
+  }
+  return normalized;
+}
+
+/** Parse a Host authority and reject malformed ports or unbracketed IPv6. */
+export function parseHostAuthority(authority: string | undefined): string | undefined {
+  if (!authority?.trim() || authority.trim() !== authority || /[\s,/?#@\\]/.test(authority)) {
+    return undefined;
+  }
+
+  let hostname: string;
+  let port: string | undefined;
+  if (authority.startsWith('[')) {
+    const match = /^(\[[^\]]+\])(?::(\d+))?$/.exec(authority);
+    if (!match) return undefined;
+    hostname = match[1]!;
+    port = match[2];
+    if (isIP(hostname.slice(1, -1)) !== 6) return undefined;
+  } else {
+    const match = /^([^:]+)(?::(\d+))?$/.exec(authority);
+    if (!match) return undefined;
+    hostname = match[1]!;
+    port = match[2];
+    if (hostname.includes(':')) return undefined;
+  }
+
+  if (port !== undefined) {
+    const portNumber = Number(port);
+    if (!Number.isSafeInteger(portNumber) || portNumber < 1 || portNumber > 65535) {
+      return undefined;
+    }
+  }
+  return normalizeHostName(hostname);
+}
+
+/** Is a Host header allowed for this listener and explicit hostname allowlist? */
+export function isAllowedHost(
+  header: string | undefined,
+  bindHost: string,
+  allowedHosts: readonly string[],
+): boolean {
+  const requested = parseHostAuthority(header);
+  if (!requested) return false;
+  const configuredBindHost = normalizeHostName(bindHost);
+  const authorityHost = header!.startsWith('[')
+    ? header!.slice(1, header!.indexOf(']'))
+    : header!.replace(/:\d+$/, '');
+  if (authorityHost.endsWith('.') && isLoopbackHost(requested)) {
+    return requested === configuredBindHost || allowedHosts.includes(requested);
+  }
+  if (isLoopbackHost(requested)) return true;
+  return requested === configuredBindHost || allowedHosts.includes(requested);
 }
 
 /**
@@ -27,13 +112,23 @@ export function isLoopbackHost(host: string): boolean {
  * those are handled by the caller, which only consults this for a present Origin.
  */
 export function isAllowedOrigin(origin: string, allowedOrigins: string[]): boolean {
-  if (allowedOrigins.includes(origin)) return true;
+  if (!origin) return false;
+  const schemeEnd = origin.indexOf('://');
+  if (schemeEnd < 1 || !/^[A-Za-z][A-Za-z0-9+.-]*$/.test(origin.slice(0, schemeEnd))) return false;
+  const authority = origin.slice(schemeEnd + 3);
+  if (/[/?#\\]/.test(authority) || !parseHostAuthority(authority)) return false;
   let url: URL;
   try {
     url = new URL(origin);
   } catch {
     return false;
   }
+  if (url.username || url.password || url.search || url.hash) return false;
+  if (allowedOrigins.includes(origin)) return true;
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return false;
-  return isLoopbackHost(url.hostname);
+  const rawHostname = authority.startsWith('[')
+    ? authority.slice(1, authority.indexOf(']'))
+    : authority.replace(/:\d+$/, '');
+  if (rawHostname.endsWith('.')) return false;
+  return isLoopbackHost(parseHostAuthority(authority) ?? '');
 }

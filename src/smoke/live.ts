@@ -17,12 +17,8 @@ import {
 import path from 'node:path';
 import process from 'node:process';
 import { pathToFileURL } from 'node:url';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import {
-  StdioClientTransport,
-  getDefaultEnvironment,
-} from '@modelcontextprotocol/sdk/client/stdio.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import { StdioClientTransport, getDefaultEnvironment } from '@modelcontextprotocol/client/stdio';
 import { redactSecrets } from '../logger.js';
 import { TOOL_NAMES } from '../tools/catalog.js';
 import { VERSION } from '../version.js';
@@ -255,9 +251,12 @@ class SdkSmokeClient implements SmokeMcpClient {
     name: string,
     args: Record<string, unknown> = {},
   ): Promise<T> {
-    const result = await this.client.callTool({ name, arguments: args }, undefined, {
-      timeout: this.stepTimeoutMs,
-    });
+    const result = await this.client.callTool(
+      { name, arguments: args },
+      {
+        timeout: this.stepTimeoutMs,
+      },
+    );
     return parseToolResult<T>(name, result, this.secrets);
   }
 

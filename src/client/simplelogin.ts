@@ -188,6 +188,8 @@ interface RequestOptions<S extends z.ZodType> {
   schema: S;
   query?: QueryParams;
   body?: Record<string, unknown>;
+  signal?: AbortSignal;
+  mutating?: boolean;
 }
 
 type ParsedResponseBody =
@@ -217,11 +219,14 @@ export class SimpleLoginClient {
 
   // --- Aliases ---------------------------------------------------------------
 
-  listAliases(params: {
-    pageId: number;
-    filter?: AliasListFilter;
-    query?: string;
-  }): Promise<AliasListResponse> {
+  listAliases(
+    params: {
+      pageId: number;
+      filter?: AliasListFilter;
+      query?: string;
+    },
+    signal?: AbortSignal,
+  ): Promise<AliasListResponse> {
     const query: QueryParams = { page_id: params.pageId };
     if (params.filter) query[params.filter] = true;
 
@@ -234,35 +239,49 @@ export class SimpleLoginClient {
       query,
       body: searching ? { query: params.query } : undefined,
       schema: AliasListResponseSchema,
+      signal,
     });
   }
 
-  getAlias(aliasId: number): Promise<Alias> {
-    return this.request({ method: 'GET', endpoint: aliasPath(aliasId), schema: AliasSchema });
+  getAlias(aliasId: number, signal?: AbortSignal): Promise<Alias> {
+    return this.request({
+      method: 'GET',
+      endpoint: aliasPath(aliasId),
+      schema: AliasSchema,
+      signal,
+    });
   }
 
-  createRandomAlias(params: {
-    mode?: 'uuid' | 'word';
-    note?: string;
-    hostname?: string;
-  }): Promise<Alias> {
+  createRandomAlias(
+    params: {
+      mode?: 'uuid' | 'word';
+      note?: string;
+      hostname?: string;
+    },
+    signal?: AbortSignal,
+  ): Promise<Alias> {
     return this.request({
       method: 'POST',
       endpoint: API_PATHS.aliasRandomNew,
       query: { mode: params.mode, hostname: params.hostname },
       body: { note: params.note },
       schema: AliasSchema,
+      signal,
+      mutating: true,
     });
   }
 
-  createCustomAlias(params: {
-    aliasPrefix: string;
-    signedSuffix: string;
-    mailboxIds: number[];
-    note?: string;
-    name?: string;
-    hostname?: string;
-  }): Promise<Alias> {
+  createCustomAlias(
+    params: {
+      aliasPrefix: string;
+      signedSuffix: string;
+      mailboxIds: number[];
+      note?: string;
+      name?: string;
+      hostname?: string;
+    },
+    signal?: AbortSignal,
+  ): Promise<Alias> {
     return this.request({
       method: 'POST',
       endpoint: API_PATHS.aliasCustomNew,
@@ -275,6 +294,8 @@ export class SimpleLoginClient {
         name: params.name,
       },
       schema: AliasSchema,
+      signal,
+      mutating: true,
     });
   }
 
@@ -288,6 +309,7 @@ export class SimpleLoginClient {
       disablePgp?: boolean;
       pinned?: boolean;
     },
+    signal?: AbortSignal,
   ): Promise<{ ok: true }> {
     // Guardrails enforced before any network call: SimpleLogin would otherwise
     // silently accept a no-op PATCH or arbitrarily pick one of two mailbox fields.
@@ -322,23 +344,29 @@ export class SimpleLoginClient {
         pinned: patch.pinned,
       },
       schema: AliasUpdateResponseSchema,
+      signal,
+      mutating: true,
     });
     return { ok: true };
   }
 
-  deleteAlias(aliasId: number): Promise<AliasDeleteResponse> {
+  deleteAlias(aliasId: number, signal?: AbortSignal): Promise<AliasDeleteResponse> {
     return this.request({
       method: 'DELETE',
       endpoint: aliasPath(aliasId),
       schema: AliasDeleteResponseSchema,
+      signal,
+      mutating: true,
     });
   }
 
-  toggleAlias(aliasId: number): Promise<AliasToggleResponse> {
+  toggleAlias(aliasId: number, signal?: AbortSignal): Promise<AliasToggleResponse> {
     return this.request({
       method: 'POST',
       endpoint: aliasTogglePath(aliasId),
       schema: AliasToggleResponseSchema,
+      signal,
+      mutating: true,
     });
   }
 
@@ -348,18 +376,28 @@ export class SimpleLoginClient {
    * when it differs from the target — re-setting an already-correct state is a
    * no-op that still returns the resulting state.
    */
-  async setAliasEnabled(aliasId: number, enabled: boolean): Promise<AliasToggleResponse> {
-    const alias = await this.getAlias(aliasId);
+  async setAliasEnabled(
+    aliasId: number,
+    enabled: boolean,
+    signal?: AbortSignal,
+  ): Promise<AliasToggleResponse> {
+    const alias = await this.getAlias(aliasId, signal);
+    this.throwIfCancelled(
+      signal,
+      aliasPath(aliasId),
+      'Request cancelled before sending the next request',
+    );
     if (alias.enabled === enabled) return { enabled };
-    return this.toggleAlias(aliasId);
+    return this.toggleAlias(aliasId, signal);
   }
 
-  getAliasOptions(hostname?: string): Promise<AliasOptions> {
+  getAliasOptions(hostname?: string, signal?: AbortSignal): Promise<AliasOptions> {
     return this.request({
       method: 'GET',
       endpoint: API_PATHS.aliasOptions,
       query: { hostname },
       schema: AliasOptionsSchema,
+      signal,
     });
   }
 
@@ -367,15 +405,19 @@ export class SimpleLoginClient {
    * Read one page (max 20 entries) of an alias's forward/reply/block activity log.
    * Pagination is the bound that keeps the result from growing unbounded.
    */
-  listAliasActivities(params: {
-    aliasId: number;
-    pageId: number;
-  }): Promise<AliasActivitiesResponse> {
+  listAliasActivities(
+    params: {
+      aliasId: number;
+      pageId: number;
+    },
+    signal?: AbortSignal,
+  ): Promise<AliasActivitiesResponse> {
     return this.request({
       method: 'GET',
       endpoint: aliasActivitiesPath(params.aliasId),
       query: { page_id: params.pageId },
       schema: AliasActivitiesResponseSchema,
+      signal,
     });
   }
 
@@ -385,12 +427,16 @@ export class SimpleLoginClient {
    * Read one page (max 20 entries) of an alias's contacts (reverse aliases).
    * Pagination is the bound that keeps the result from growing unbounded.
    */
-  listAliasContacts(params: { aliasId: number; pageId: number }): Promise<ContactListResponse> {
+  listAliasContacts(
+    params: { aliasId: number; pageId: number },
+    signal?: AbortSignal,
+  ): Promise<ContactListResponse> {
     return this.request({
       method: 'GET',
       endpoint: aliasContactsPath(params.aliasId),
       query: { page_id: params.pageId },
       schema: ContactListResponseSchema,
+      signal,
     });
   }
 
@@ -399,20 +445,27 @@ export class SimpleLoginClient {
    * `contact`. The value may be a bare address or an RFC-5322 "Name <addr>" form.
    * When the contact already exists the response is simply `{ existed: true }`.
    */
-  createContact(params: { aliasId: number; contact: string }): Promise<ContactCreateResponse> {
+  createContact(
+    params: { aliasId: number; contact: string },
+    signal?: AbortSignal,
+  ): Promise<ContactCreateResponse> {
     return this.request({
       method: 'POST',
       endpoint: aliasContactsPath(params.aliasId),
       body: { contact: params.contact },
       schema: ContactCreateResponseSchema,
+      signal,
+      mutating: true,
     });
   }
 
-  toggleContactBlock(contactId: number): Promise<ContactToggleResponse> {
+  toggleContactBlock(contactId: number, signal?: AbortSignal): Promise<ContactToggleResponse> {
     return this.request({
       method: 'POST',
       endpoint: contactTogglePath(contactId),
       schema: ContactToggleResponseSchema,
+      signal,
+      mutating: true,
     });
   }
 
@@ -429,22 +482,30 @@ export class SimpleLoginClient {
     aliasId: number,
     contactId: number,
     blocked: boolean,
+    signal?: AbortSignal,
   ): Promise<ContactToggleResponse> {
-    const contact = await this.findContact(aliasId, contactId);
+    const contact = await this.findContact(aliasId, contactId, signal);
+    this.throwIfCancelled(
+      signal,
+      aliasContactsPath(aliasId),
+      'Request cancelled before sending the next request',
+    );
     if (contact === undefined) {
       throw new ContactMutationError(
         `Contact ${contactId} was not found on alias ${aliasId}; use contact_list to confirm the id.`,
       );
     }
     if (contact.block_forward === blocked) return { block_forward: blocked };
-    return this.toggleContactBlock(contactId);
+    return this.toggleContactBlock(contactId, signal);
   }
 
-  deleteContact(contactId: number): Promise<ContactDeleteResponse> {
+  deleteContact(contactId: number, signal?: AbortSignal): Promise<ContactDeleteResponse> {
     return this.request({
       method: 'DELETE',
       endpoint: contactPath(contactId),
       schema: ContactDeleteResponseSchema,
+      signal,
+      mutating: true,
     });
   }
 
@@ -453,9 +514,19 @@ export class SimpleLoginClient {
    * page). Stops at the first match, or once a short/empty page proves the id is
    * absent. Used by {@link setContactBlocked} because no single-contact read exists.
    */
-  private async findContact(aliasId: number, contactId: number): Promise<Contact | undefined> {
+  private async findContact(
+    aliasId: number,
+    contactId: number,
+    signal?: AbortSignal,
+  ): Promise<Contact | undefined> {
     for (let pageId = 0; ; pageId++) {
-      const { contacts } = await this.listAliasContacts({ aliasId, pageId });
+      this.throwIfCancelled(signal, aliasContactsPath(aliasId));
+      const { contacts } = await this.listAliasContacts({ aliasId, pageId }, signal);
+      this.throwIfCancelled(
+        signal,
+        aliasContactsPath(aliasId),
+        'Request cancelled before sending the next request',
+      );
       const match = contacts.find((contact) => contact.id === contactId);
       if (match) return match;
       if (contacts.length < 20) return undefined;
@@ -464,19 +535,21 @@ export class SimpleLoginClient {
 
   // --- Domains & mailboxes ---------------------------------------------------
 
-  listDomains(): Promise<DomainListResponse> {
+  listDomains(signal?: AbortSignal): Promise<DomainListResponse> {
     return this.request({
       method: 'GET',
       endpoint: API_PATHS.settingDomains,
       schema: DomainListResponseSchema,
+      signal,
     });
   }
 
-  listCustomDomains(): Promise<CustomDomainListResponse> {
+  listCustomDomains(signal?: AbortSignal): Promise<CustomDomainListResponse> {
     return this.request({
       method: 'GET',
       endpoint: API_PATHS.customDomains,
       schema: CustomDomainListResponseSchema,
+      signal,
     });
   }
 
@@ -495,6 +568,7 @@ export class SimpleLoginClient {
       name?: string | null;
       mailboxIds?: number[];
     },
+    signal?: AbortSignal,
   ): Promise<CustomDomainUpdateResponse> {
     if (patch.mailboxIds?.length === 0) {
       throw new CustomDomainMutationError(
@@ -528,6 +602,8 @@ export class SimpleLoginClient {
         mailbox_ids: patch.mailboxIds,
       },
       schema: CustomDomainUpdateResponseSchema,
+      signal,
+      mutating: true,
     });
   }
 
@@ -535,19 +611,24 @@ export class SimpleLoginClient {
    * Read a custom domain's trash: aliases on the domain that were deleted, each
    * with its deletion timestamp. Unpaginated by the API.
    */
-  getCustomDomainTrash(customDomainId: number): Promise<CustomDomainTrashResponse> {
+  getCustomDomainTrash(
+    customDomainId: number,
+    signal?: AbortSignal,
+  ): Promise<CustomDomainTrashResponse> {
     return this.request({
       method: 'GET',
       endpoint: customDomainTrashPath(customDomainId),
       schema: CustomDomainTrashResponseSchema,
+      signal,
     });
   }
 
-  listMailboxes(): Promise<MailboxListResponse> {
+  listMailboxes(signal?: AbortSignal): Promise<MailboxListResponse> {
     return this.request({
       method: 'GET',
       endpoint: API_PATHS.mailboxes,
       schema: MailboxListResponseSchema,
+      signal,
     });
   }
 
@@ -556,12 +637,14 @@ export class SimpleLoginClient {
    * the mailbox is returned unverified and cannot own aliases or become the
    * default until that link is clicked.
    */
-  createMailbox(email: string): Promise<MailboxCreateResponse> {
+  createMailbox(email: string, signal?: AbortSignal): Promise<MailboxCreateResponse> {
     return this.request({
       method: 'POST',
       endpoint: API_PATHS.mailboxCreate,
       body: { email },
       schema: MailboxCreateResponseSchema,
+      signal,
+      mutating: true,
     });
   }
 
@@ -577,6 +660,7 @@ export class SimpleLoginClient {
   async updateMailbox(
     mailboxId: number,
     patch: { email?: string; setDefault?: boolean; cancelEmailChange?: boolean },
+    signal?: AbortSignal,
   ): Promise<MailboxUpdateResponse> {
     if (patch.setDefault === false) {
       throw new MailboxMutationError(
@@ -613,6 +697,8 @@ export class SimpleLoginClient {
         cancel_email_change: patch.cancelEmailChange,
       },
       schema: MailboxUpdateResponseSchema,
+      signal,
+      mutating: true,
     });
   }
 
@@ -628,6 +714,7 @@ export class SimpleLoginClient {
   async deleteMailbox(
     mailboxId: number,
     options: { transferAliasesTo?: number; deleteAliases?: boolean },
+    signal?: AbortSignal,
   ): Promise<MailboxDeleteResponse> {
     const transferring = options.transferAliasesTo !== undefined;
     if (transferring && options.deleteAliases !== undefined) {
@@ -646,7 +733,12 @@ export class SimpleLoginClient {
       );
     }
 
-    const { mailboxes } = await this.listMailboxes();
+    const { mailboxes } = await this.listMailboxes(signal);
+    this.throwIfCancelled(
+      signal,
+      API_PATHS.mailboxes,
+      'Request cancelled before sending the next request',
+    );
     const mailbox = mailboxes.find((candidate) => candidate.id === mailboxId);
     if (mailbox === undefined) {
       throw new MailboxMutationError(
@@ -678,17 +770,29 @@ export class SimpleLoginClient {
       endpoint: mailboxPath(mailboxId),
       body: transferring ? { transfer_aliases_to: options.transferAliasesTo } : undefined,
       schema: MailboxDeleteResponseSchema,
+      signal,
+      mutating: true,
     });
   }
 
   // --- Account ---------------------------------------------------------------
 
-  getUserInfo(): Promise<UserInfo> {
-    return this.request({ method: 'GET', endpoint: API_PATHS.userInfo, schema: UserInfoSchema });
+  getUserInfo(signal?: AbortSignal): Promise<UserInfo> {
+    return this.request({
+      method: 'GET',
+      endpoint: API_PATHS.userInfo,
+      schema: UserInfoSchema,
+      signal,
+    });
   }
 
-  getStats(): Promise<AccountStats> {
-    return this.request({ method: 'GET', endpoint: API_PATHS.stats, schema: AccountStatsSchema });
+  getStats(signal?: AbortSignal): Promise<AccountStats> {
+    return this.request({
+      method: 'GET',
+      endpoint: API_PATHS.stats,
+      schema: AccountStatsSchema,
+      signal,
+    });
   }
 
   /**
@@ -696,25 +800,39 @@ export class SimpleLoginClient {
    * newest first. The endpoint pages via `page`, unlike the `page_id` used by
    * the alias/contact/activity lists.
    */
-  listNotifications(params: { pageId: number }): Promise<NotificationListResponse> {
+  listNotifications(
+    params: { pageId: number },
+    signal?: AbortSignal,
+  ): Promise<NotificationListResponse> {
     return this.request({
       method: 'GET',
       endpoint: API_PATHS.notifications,
       query: { page: params.pageId },
       schema: NotificationListResponseSchema,
+      signal,
     });
   }
 
-  markNotificationRead(notificationId: number): Promise<NotificationReadResponse> {
+  markNotificationRead(
+    notificationId: number,
+    signal?: AbortSignal,
+  ): Promise<NotificationReadResponse> {
     return this.request({
       method: 'POST',
       endpoint: notificationReadPath(notificationId),
       schema: NotificationReadResponseSchema,
+      signal,
+      mutating: true,
     });
   }
 
-  getSettings(): Promise<Setting> {
-    return this.request({ method: 'GET', endpoint: API_PATHS.setting, schema: SettingSchema });
+  getSettings(signal?: AbortSignal): Promise<Setting> {
+    return this.request({
+      method: 'GET',
+      endpoint: API_PATHS.setting,
+      schema: SettingSchema,
+      signal,
+    });
   }
 
   /**
@@ -726,13 +844,16 @@ export class SimpleLoginClient {
    * premium-only or unverified/foreign custom domains are rejected with a clear
    * API error.
    */
-  async updateSettings(patch: {
-    aliasGenerator?: (typeof ALIAS_GENERATORS)[number];
-    notification?: boolean;
-    randomAliasDefaultDomain?: string;
-    senderFormat?: (typeof SENDER_FORMATS)[number];
-    randomAliasSuffix?: (typeof RANDOM_ALIAS_SUFFIXES)[number];
-  }): Promise<Setting> {
+  async updateSettings(
+    patch: {
+      aliasGenerator?: (typeof ALIAS_GENERATORS)[number];
+      notification?: boolean;
+      randomAliasDefaultDomain?: string;
+      senderFormat?: (typeof SENDER_FORMATS)[number];
+      randomAliasSuffix?: (typeof RANDOM_ALIAS_SUFFIXES)[number];
+    },
+    signal?: AbortSignal,
+  ): Promise<Setting> {
     const hasChange =
       patch.aliasGenerator !== undefined ||
       patch.notification !== undefined ||
@@ -757,12 +878,15 @@ export class SimpleLoginClient {
         random_alias_suffix: patch.randomAliasSuffix,
       },
       schema: SettingSchema,
+      signal,
+      mutating: true,
     });
   }
 
   // --- Shared request helper -------------------------------------------------
 
   private async request<S extends z.ZodType>(options: RequestOptions<S>): Promise<z.output<S>> {
+    this.throwIfCancelled(options.signal, options.endpoint);
     const url = this.buildUrl(options.endpoint, options.query);
     const headers: Record<string, string> = {
       Authentication: this.apiKey,
@@ -775,30 +899,45 @@ export class SimpleLoginClient {
     }
 
     let response: Response;
-    let signal: AbortSignal | undefined;
+    let rawText: string;
+    let timeoutSignal: AbortSignal | undefined;
+    let requestSignal: AbortSignal | undefined;
+    let dispatched = false;
     try {
-      signal = this.buildTimeoutSignal();
+      timeoutSignal = this.buildTimeoutSignal();
+      requestSignal = options.signal
+        ? AbortSignal.any([options.signal, timeoutSignal])
+        : timeoutSignal;
+      requestSignal.throwIfAborted();
+      dispatched = true;
       response = await this.fetchImpl(url, {
         method: options.method,
         headers,
         body: bodyInit,
-        signal,
+        signal: requestSignal,
         // The API key uses a custom Authentication header, which fetch may forward
         // across origins. Reject redirects so it can only reach the configured origin.
         redirect: 'error',
       });
-    } catch (error) {
-      const apiError = this.toTransportError(error, options.endpoint, signal?.aborted ?? false);
-      this.logTransportFailure(options.endpoint, options.method, error, apiError);
-      throw apiError;
-    }
-
-    let rawText: string;
-    try {
+      requestSignal.throwIfAborted();
       rawText = await response.text();
+      requestSignal.throwIfAborted();
     } catch (error) {
-      const apiError = this.toTransportError(error, options.endpoint, signal?.aborted ?? false);
-      this.logTransportFailure(options.endpoint, options.method, error, apiError);
+      const failure = this.signalFailure(timeoutSignal, requestSignal, options.signal);
+      const failureName =
+        failure === 'timeout'
+          ? 'TimeoutError'
+          : failure === 'cancelled'
+            ? 'AbortError'
+            : this.errorName(error);
+      const apiError = this.toTransportError(
+        error,
+        options.endpoint,
+        failure,
+        options.mutating ?? false,
+        dispatched,
+      );
+      this.logTransportFailure(options.endpoint, options.method, error, apiError, failureName);
       throw apiError;
     }
 
@@ -822,6 +961,15 @@ export class SimpleLoginClient {
 
     // A ZodError here propagates to the tool layer.
     return options.schema.parse(parsedBody.body);
+  }
+
+  private throwIfCancelled(
+    signal: AbortSignal | undefined,
+    endpoint: string,
+    message = 'Request cancelled before contacting SimpleLogin',
+  ): void {
+    if (!signal?.aborted) return;
+    throw new SimpleLoginAPIError(0, endpoint, message);
   }
 
   private buildUrl(endpoint: string, query?: QueryParams): URL {
@@ -852,11 +1000,12 @@ export class SimpleLoginClient {
     method: HttpMethod,
     error: unknown,
     apiError: SimpleLoginAPIError,
+    failureName: string | undefined,
   ): void {
     logger.error('SimpleLogin API transport failure', {
       endpoint,
       method,
-      errorName: this.errorName(error),
+      errorName: failureName ?? this.errorName(error),
       errorMessage: apiError.message,
       timeoutMs: this.timeoutMs,
     });
@@ -908,24 +1057,53 @@ export class SimpleLoginClient {
   private toTransportError(
     error: unknown,
     endpoint: string,
-    timedOut: boolean,
+    failure: 'timeout' | 'cancelled' | undefined,
+    mutating: boolean,
+    dispatched: boolean,
   ): SimpleLoginAPIError {
     const name = this.errorName(error);
-    if (timedOut || name === 'TimeoutError') {
-      return new SimpleLoginAPIError(0, endpoint, `Request timed out after ${this.timeoutMs}ms`);
+    const uncertainty =
+      mutating && dispatched
+        ? '. The mutation may have completed on SimpleLogin. Check its state before retrying.'
+        : '';
+    if (failure === 'timeout' || (failure === undefined && name === 'TimeoutError')) {
+      return new SimpleLoginAPIError(
+        0,
+        endpoint,
+        `Request timed out after ${this.timeoutMs}ms${uncertainty}`,
+      );
+    }
+    if (failure === 'cancelled') {
+      return new SimpleLoginAPIError(0, endpoint, `Request cancelled${uncertainty || '.'}`);
     }
     if (name === 'AbortError') {
       return new SimpleLoginAPIError(
         0,
         endpoint,
-        'Request was aborted before SimpleLogin responded',
+        `Request was aborted before SimpleLogin responded${uncertainty}`,
       );
     }
     if (error instanceof RangeError && error.message.startsWith('Invalid request timeout ')) {
       return new SimpleLoginAPIError(0, endpoint, error.message);
     }
     const detail = redactSecrets(this.errorDetail(error), [this.apiKey]);
-    return new SimpleLoginAPIError(0, endpoint, `Network error: ${detail}`);
+    return new SimpleLoginAPIError(0, endpoint, `Network error: ${detail}${uncertainty}`);
+  }
+
+  private signalFailure(
+    timeoutSignal: AbortSignal | undefined,
+    requestSignal: AbortSignal | undefined,
+    callerSignal: AbortSignal | undefined,
+  ): 'timeout' | 'cancelled' | undefined {
+    if (
+      timeoutSignal?.aborted &&
+      requestSignal?.aborted &&
+      requestSignal.reason === timeoutSignal.reason
+    ) {
+      return 'timeout';
+    }
+    if (callerSignal?.aborted || requestSignal?.aborted) return 'cancelled';
+    return undefined;
   }
 
   private errorName(error: unknown): string | undefined {

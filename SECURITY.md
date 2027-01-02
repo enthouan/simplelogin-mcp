@@ -81,6 +81,17 @@ origin will not match. Loopback origins (`localhost` / `127.0.0.1`, any port) ar
 allowed so local tooling keeps working; add others with `MCP_ALLOWED_ORIGINS`.
 Non-browser MCP clients send no `Origin` and are unaffected.
 
+`POST /mcp` also validates the `Host` header independently. Loopback hostnames and IPs and the
+concrete `HOST` bind address are accepted. Add reverse-proxy or Compose service hostnames with
+`MCP_ALLOWED_HOSTS` as comma-separated bare hostnames or IPs. Ports belong in the request header
+and must be between 1 and 65535. Wildcard binds (`0.0.0.0` and `::`) do not authorize wildcard Host
+values or every hostname. The server does not trust `Forwarded` or `X-Forwarded-Host`. Configure a
+proxy to send the intended Host and list it explicitly. Keep the exact Origin allowlist separate.
+
+When an MCP request is cancelled, the server passes that cancellation into the SimpleLogin request.
+Read-only requests report cancellation. A cancelled or timed out mutation may already have reached
+SimpleLogin. Check its state before retrying. The server never retries a mutation or claims rollback.
+
 ### Recommended deployment patterns
 
 - **Local use (default):** keep `HOST=127.0.0.1`. Reach it from the same machine, or

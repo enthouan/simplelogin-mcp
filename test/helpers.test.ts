@@ -4,7 +4,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { z } from 'zod';
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { CallToolResult } from '@modelcontextprotocol/server';
 import { jsonResult, errorResult, runTool } from '../src/tools/helpers.js';
 import { SimpleLoginAPIError } from '../src/client/simplelogin.js';
 

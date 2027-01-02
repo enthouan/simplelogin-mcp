@@ -37,6 +37,20 @@ Browser requests to `POST /mcp` must come from loopback or an exact origin liste
 `MCP_ALLOWED_ORIGINS`. This allowlist protects the MCP route from hostile browser origins. It does
 not add CORS response headers, handle preflight requests, or replace authentication.
 
+The server also checks `Host`. Loopback names and addresses and the concrete bind host work by
+default. For a reverse proxy or a Compose service name, add the exact bare hostname to
+`MCP_ALLOWED_HOSTS`. Ports are allowed in the request header but are not part of the setting. The
+server does not trust forwarded Host headers. Keep the proxy’s Host value and any browser Origin
+allowlist configured separately.
+
+For IPv6 loopback, set `HOST=::1`. Bracketed IPv6 bind values such as `[::1]` are normalized for the
+listener.
+
+The MCP SDK implementation is version 2, while MCP protocol revisions are date-based. This server
+supports the 2025-era initialize handshake and the 2026-07-28 protocol, and serves stateless JSON
+responses for both. Disconnecting an HTTP request cancels its in-flight SimpleLogin request. If a
+mutation was underway, inspect its state before retrying because SimpleLogin may have completed it.
+
 ## Verify through MCP
 
 The health endpoint checks the HTTP process. Use MCP discovery to verify which tools it exposes.
