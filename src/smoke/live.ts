@@ -24,6 +24,14 @@ import { TOOL_NAMES } from '../tools/catalog.js';
 import { VERSION } from '../version.js';
 
 export type SmokeTransport = 'stdio' | 'http';
+export type SmokeProtocolMode = 'legacy' | 'modern';
+export type SmokeProtocolEra = 'legacy' | 'modern';
+export interface SmokeProtocolEvidence {
+  requested: SmokeProtocolMode;
+  era?: SmokeProtocolEra;
+  version?: '2025-11-25' | '2026-07-28';
+}
+
 type SmokeTransportChoice = SmokeTransport | 'all';
 type StepStatus = 'ok' | 'failed' | 'skipped';
 type CleanupStatus =
@@ -35,7 +43,9 @@ const DEFAULT_STEP_TIMEOUT_MS = 60_000;
 const LIST_PAGE_SIZE = 20;
 
 export interface SmokeMcpClient {
+  getProtocolEvidence(): SmokeProtocolEvidence;
   listTools(): Promise<string[]>;
+  callToolResult(name: string, args?: Record<string, unknown>): Promise<unknown>;
   callTool<T extends Record<string, unknown> = Record<string, unknown>>(
     name: string,
     args?: Record<string, unknown>,
@@ -117,6 +127,7 @@ interface SmokeFailure {
 export interface SmokeRunSummary {
   ok: boolean;
   transport: SmokeTransport;
+  protocol: SmokeProtocolEvidence;
   runId: string;
   toolDiscovery: {
     expected: number;
@@ -138,6 +149,7 @@ export interface SmokeRunSummary {
 export interface SmokeRunEvidence {
   ok: boolean;
   transport: SmokeTransport;
+  protocol: SmokeProtocolEvidence;
   toolDiscovery: SmokeRunSummary['toolDiscovery'];
   steps: Pick<SmokeStep, 'step' | 'status' | 'tool'>[];
   cleanup: {
@@ -171,6 +183,7 @@ export interface SmokeRecoveryRecord {
 
 export interface RunSmokeTestOptions {
   transport: SmokeTransport;
+  protocolMode?: SmokeProtocolMode;
   clientFactory: SmokeClientFactory;
   naming?: SmokeRunNaming;
   attemptContact?: boolean;
@@ -199,6 +212,7 @@ export interface RunSmokeCliOptions {
 
 interface CliConfig {
   transports: SmokeTransport[];
+  protocolMode: SmokeProtocolMode;
   attemptContact: boolean;
   httpUrl: string;
   cwd: string;
@@ -240,7 +254,18 @@ class SdkSmokeClient implements SmokeMcpClient {
     private readonly client: Client,
     private readonly stepTimeoutMs: number,
     private readonly secrets: readonly string[],
+    private readonly requestedProtocol: SmokeProtocolMode,
   ) {}
+
+  getProtocolEvidence(): SmokeProtocolEvidence {
+    const era = this.client.getProtocolEra();
+    const version = this.client.getNegotiatedProtocolVersion();
+    return {
+      requested: this.requestedProtocol,
+      ...(era === 'legacy' || era === 'modern' ? { era } : {}),
+      ...(version === '2025-11-25' || version === '2026-07-28' ? { version } : {}),
+    };
+  }
 
   async listTools(): Promise<string[]> {
     const result = await this.client.listTools(undefined, { timeout: this.stepTimeoutMs });
@@ -258,6 +283,10 @@ class SdkSmokeClient implements SmokeMcpClient {
       },
     );
     return parseToolResult<T>(name, result, this.secrets);
+  }
+
+  async callToolResult(name: string, args: Record<string, unknown> = {}): Promise<unknown> {
+    return this.client.callTool({ name, arguments: args }, { timeout: this.stepTimeoutMs });
   }
 
   async close(): Promise<void> {
@@ -288,6 +317,7 @@ export function createSmokeRunNaming(
 
 export async function runSmokeTest(options: RunSmokeTestOptions): Promise<SmokeRunSummary> {
   const secrets = options.secrets ?? [];
+  const protocolMode = options.protocolMode ?? 'modern';
   const naming = options.naming ?? createSmokeRunNaming();
   const maxLookupPages = options.maxLookupPages ?? DEFAULT_MAX_LOOKUP_PAGES;
   const artifacts: SmokeArtifacts = {};
@@ -295,6 +325,7 @@ export async function runSmokeTest(options: RunSmokeTestOptions): Promise<SmokeR
   const summary: SmokeRunSummary = {
     ok: false,
     transport: options.transport,
+    protocol: { requested: protocolMode },
     runId: naming.runId,
     toolDiscovery: { expected: TOOL_NAMES.length, exactMatch: false },
     steps: [],
@@ -308,6 +339,15 @@ export async function runSmokeTest(options: RunSmokeTestOptions): Promise<SmokeR
 
   try {
     client = await options.clientFactory(options.transport);
+    summary.protocol = sanitizeProtocolEvidence(protocolMode, client.getProtocolEvidence());
+    if (!protocolEvidenceMatches(summary.protocol, protocolMode)) {
+      throw new SmokeStepError(
+        'verify negotiated protocol',
+        undefined,
+        new Error('negotiated protocol did not match the requested mode'),
+        secrets,
+      );
+    }
 
     const toolNames = await runStep(summary, 'list MCP tools', undefined, secrets, async () => {
       const names = await client!.listTools();
@@ -459,10 +499,36 @@ export function redactSmokeText(text: string, secrets: readonly string[] = []): 
   return redactSecrets(text, secrets);
 }
 
+export function protocolEvidenceMatches(
+  evidence: SmokeProtocolEvidence,
+  requested: SmokeProtocolMode,
+): boolean {
+  return (
+    evidence.requested === requested &&
+    evidence.era === requested &&
+    evidence.version === (requested === 'legacy' ? '2025-11-25' : '2026-07-28')
+  );
+}
+
+export function sanitizeProtocolEvidence(
+  requested: SmokeProtocolMode,
+  evidence: unknown,
+): SmokeProtocolEvidence {
+  const record = isRecord(evidence) ? evidence : {};
+  const era = record['era'];
+  const version = record['version'];
+  return {
+    requested,
+    ...(era === 'legacy' || era === 'modern' ? { era } : {}),
+    ...(version === '2025-11-25' || version === '2026-07-28' ? { version } : {}),
+  };
+}
+
 export function buildSmokeEvidence(summary: SmokeRunSummary): SmokeRunEvidence {
   return {
     ok: summary.ok,
     transport: summary.transport,
+    protocol: { ...summary.protocol },
     toolDiscovery: { ...summary.toolDiscovery },
     steps: summary.steps.map(({ step, status, tool }) => ({ step, status, tool })),
     cleanup: {
@@ -575,7 +641,21 @@ export function parseCliConfig(
   env: NodeJS.ProcessEnv = process.env,
   cwd = process.cwd(),
 ): CliConfig {
-  const values = parseArgs(argv);
+  const values = parseSmokeArgs(
+    argv,
+    new Set([
+      'transport',
+      'http-url',
+      'timeout-ms',
+      'max-lookup-pages',
+      'stdio-server',
+      'contact',
+      'protocol-mode',
+    ]),
+  );
+  const protocolMode = normalizeProtocolMode(
+    values['protocol-mode'] ?? env['SMOKE_PROTOCOL_MODE'] ?? 'modern',
+  );
   const transportChoice = normalizeTransportChoice(
     values['transport'] ?? env['SMOKE_TRANSPORT'] ?? 'stdio',
   );
@@ -606,6 +686,7 @@ export function parseCliConfig(
 
   return {
     transports,
+    protocolMode,
     attemptContact,
     httpUrl,
     cwd,
@@ -624,8 +705,18 @@ export function parseCliConfig(
 export async function connectMcpSmokeClient(
   transport: SmokeTransport,
   config: CliConfig,
+  options: { discardServerStderr?: boolean } = {},
 ): Promise<SmokeMcpClient> {
-  const client = new Client({ name: 'simplelogin-mcp-live-smoke', version: VERSION });
+  const client = new Client(
+    { name: 'simplelogin-mcp-live-smoke', version: VERSION },
+    {
+      versionNegotiation: {
+        mode: config.protocolMode === 'legacy' ? 'legacy' : { pin: '2026-07-28' },
+        probe: { timeoutMs: config.stepTimeoutMs },
+      },
+      logger: {},
+    },
+  );
 
   if (transport === 'stdio') {
     if (!existsSync(config.serverPath)) {
@@ -640,21 +731,36 @@ export async function connectMcpSmokeClient(
       env: config.serverEnv,
       stderr: 'pipe',
     });
-    stdioTransport.stderr?.on('data', (chunk: Buffer) => {
-      process.stderr.write(redactSmokeText(chunk.toString('utf8'), config.secrets));
-    });
-    await client.connect(stdioTransport, { timeout: config.stepTimeoutMs });
-    return new SdkSmokeClient(client, config.stepTimeoutMs, config.secrets);
+    if (options.discardServerStderr) {
+      stdioTransport.stderr?.on('data', () => undefined);
+    } else {
+      stdioTransport.stderr?.on('data', (chunk: Buffer) => {
+        process.stderr.write(redactSmokeText(chunk.toString('utf8'), config.secrets));
+      });
+    }
+    try {
+      await client.connect(stdioTransport, { timeout: config.stepTimeoutMs });
+    } catch (error) {
+      await client.close().catch(() => undefined);
+      throw error;
+    }
+    return new SdkSmokeClient(client, config.stepTimeoutMs, config.secrets, config.protocolMode);
   }
 
   const headers = config.mcpAuthToken
     ? { Authorization: `Bearer ${config.mcpAuthToken}` }
     : undefined;
   const httpTransport = new StreamableHTTPClientTransport(new URL(config.httpUrl), {
-    requestInit: headers ? { headers } : undefined,
+    requestInit: { ...(headers ? { headers } : {}), redirect: 'error' },
+    redirectPolicy: 'same-origin',
   });
-  await client.connect(httpTransport, { timeout: config.stepTimeoutMs });
-  return new SdkSmokeClient(client, config.stepTimeoutMs, config.secrets);
+  try {
+    await client.connect(httpTransport, { timeout: config.stepTimeoutMs });
+  } catch (error) {
+    await client.close().catch(() => undefined);
+    throw error;
+  }
+  return new SdkSmokeClient(client, config.stepTimeoutMs, config.secrets, config.protocolMode);
 }
 
 async function recoverAliasCreatedByFailedStep(
@@ -1229,23 +1335,29 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object';
 }
 
-function parseArgs(argv: readonly string[]): Record<string, string> {
+export function parseSmokeArgs(
+  argv: readonly string[],
+  allowed: ReadonlySet<string>,
+): Record<string, string> {
   const values: Record<string, string> = {};
   for (let index = 0; index < argv.length; index++) {
     const raw = argv[index];
     if (!raw) continue;
     if (raw === '--') continue;
     if (raw === '--skip-contact') {
+      if (!allowed.has('contact')) throw new Error('Unsupported command-line option');
       values['contact'] = 'skip';
       continue;
     }
     if (!raw.startsWith('--')) {
-      throw new Error(`Unexpected argument ${raw}`);
+      throw new Error('Unexpected positional argument');
     }
     const withoutPrefix = raw.slice(2);
     const equalsIndex = withoutPrefix.indexOf('=');
+    const name = equalsIndex >= 0 ? withoutPrefix.slice(0, equalsIndex) : withoutPrefix;
+    if (!allowed.has(name)) throw new Error('Unsupported command-line option');
     if (equalsIndex >= 0) {
-      values[withoutPrefix.slice(0, equalsIndex)] = withoutPrefix.slice(equalsIndex + 1);
+      values[name] = withoutPrefix.slice(equalsIndex + 1);
       continue;
     }
     const next = argv[index + 1];
@@ -1256,6 +1368,11 @@ function parseArgs(argv: readonly string[]): Record<string, string> {
     index++;
   }
   return values;
+}
+
+function normalizeProtocolMode(value: string): SmokeProtocolMode {
+  if (value === 'legacy' || value === 'modern') return value;
+  throw new Error('SMOKE_PROTOCOL_MODE must be legacy or modern');
 }
 
 function normalizeTransportChoice(value: string): SmokeTransportChoice {
@@ -1301,6 +1418,10 @@ function buildServerEnv(
     const value = optionalEnv(env, key);
     if (value) serverEnv[key] = value;
   }
+  for (const key of ['SIMPLELOGIN_ENABLED_TOOLS', 'SIMPLELOGIN_DISABLED_TOOLS']) {
+    const value = env[key];
+    if (typeof value === 'string') serverEnv[key] = value;
+  }
   return serverEnv;
 }
 
@@ -1342,6 +1463,7 @@ export async function runSmokeCli(options: RunSmokeCliOptions = {}): Promise<num
       if (receivedSignal) break;
       const summary = await runSmokeTest({
         transport,
+        protocolMode: config.protocolMode,
         attemptContact: config.attemptContact,
         maxLookupPages: config.maxLookupPages,
         secrets: config.secrets,

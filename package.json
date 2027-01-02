@@ -42,7 +42,8 @@
     "website:check": "pnpm website:og:check && pnpm website:typecheck && pnpm website:build:test && pnpm website:test:built && pnpm website:test:browser:built && pnpm website:build",
     "dev": "tsx watch src/index.ts",
     "start": "node dist/index.js",
-    "smoke:live": "tsc -p tsconfig.build.json && tsx src/smoke/live.ts"
+    "smoke:live": "tsc -p tsconfig.build.json && tsx src/smoke/live.ts",
+    "smoke:compatibility": "tsc -p tsconfig.build.json && tsx src/smoke/compatibility.ts"
   },
   "keywords": [
     "mcp",

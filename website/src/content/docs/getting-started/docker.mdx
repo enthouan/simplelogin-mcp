@@ -29,6 +29,8 @@ The bundled container binds `0.0.0.0` inside the container. The MCP endpoint che
 from browser `Origin`. Host values such as the published `localhost` address are accepted by default.
 For clients that connect by an internal Compose service name or reverse-proxy name, add that bare
 hostname to `MCP_ALLOWED_HOSTS`. Do not add ports or schemes. Forwarded Host headers are not trusted.
+For example, if another container connects to `http://simplelogin-mcp:3000/mcp`, set
+`MCP_ALLOWED_HOSTS=simplelogin-mcp` and keep `MCP_AUTH_TOKEN` enabled.
 
 ## Configure the two credentials
 
@@ -70,6 +72,11 @@ Health only proves that the process is running. Connect an MCP client to `http:/
 with the configured bearer token, then verify the exposed tools.
 
 <VerifySetup />
+
+From the checkout, use `pnpm smoke:compatibility -- --transport http --http-url
+http://127.0.0.1:3000/mcp --protocol-mode modern` to check the selected protocol without creating
+test data. Export `MCP_AUTH_TOKEN` in that command environment when the server requires it. The
+smoke requires the complete catalog and calls only `account_get_stats`.
 
 Use [Operations](../../guides/operations/) for exact-version upgrades, rollback, credential
 rotation, inspection, and shutdown.

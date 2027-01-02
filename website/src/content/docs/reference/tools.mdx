@@ -25,6 +25,9 @@ array. Modern clients receive the array directly. Legacy clients receive `{ resu
 `structuredContent`, while the JSON text stays an array. A top-level primitive would follow the same
 wrapping rule, including `false`, `0`, `""` and `null`. No current tool returns a primitive.
 Failures marked `isError: true` carry a readable message and no structured success data.
+The read-only compatibility smoke expects the full canonical catalog before it calls
+`account_get_stats`. Selected deployments should use ordinary MCP discovery to verify their
+configured subset.
 
 </details>
 

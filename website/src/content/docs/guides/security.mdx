@@ -112,7 +112,8 @@ before retrying because the server does not retry or roll back mutations automat
 - Never bake either secret into a container image, website, screenshot, or diagnostic output.
 - A leaked `MCP_AUTH_TOKEN` requires rotation; a leaked `SL_API_KEY` requires revocation at
   SimpleLogin.
-- All server diagnostics go to stderr and omit request headers and credentials.
+- All server diagnostics go to stderr and omit request headers and credentials, including values
+  echoed by an upstream response.
 
 See [Configuration](../../reference/configuration/) for every environment setting and
 [Operations](../operations/#rotate-credentials) for safe credential rotation. Use

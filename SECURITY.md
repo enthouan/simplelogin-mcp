@@ -112,7 +112,8 @@ SimpleLogin. Check its state before retrying. The server never retries a mutatio
 - All diagnostics go to **stderr** (stdout is reserved for the MCP stdio stream).
 - Secrets are never logged. API failures log only sanitized structured metadata such as endpoint,
   method, HTTP status/status text, response-body type, and `Retry-After`; neither `SL_API_KEY` nor
-  `MCP_AUTH_TOKEN` appears in logs or in tool error messages returned to clients.
+  `MCP_AUTH_TOKEN` appears in logs or in tool error messages returned to clients, even when an
+  upstream response repeats either value.
 - Error results surface the SimpleLogin status/endpoint/message and validation detail,
   not request headers or credentials.
 

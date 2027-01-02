@@ -54,5 +54,15 @@ for the alias inspection example and other subsets.
 
 <VerifySetup />
 
+From the checkout, run this read-only compatibility smoke with the same stdio server settings to
+verify a protocol revision without creating test data.
+
+```bash
+pnpm smoke:compatibility -- --transport stdio --protocol-mode modern
+```
+
+Load `SL_API_KEY` in the command environment. The check requires the full 27-tool catalog and calls
+only `account_get_stats`. A subset or empty selection fails before the API read.
+
 Use [Operations](../../guides/operations/) when upgrading or rolling back the source checkout used
 by this client configuration.

@@ -31,6 +31,11 @@ handshake for older clients. HTTP is stateless and returns JSON for request resp
 Tool discovery is private to each server instance and advertises a zero-second cache lifetime, so a
 filtered deployment does not advertise a different instance’s selection through shared caches.
 
+Successful tools advertise schemas and provide the same validated value in `structuredContent` and
+pretty-printed JSON text. Text remains available for clients that do not consume structured results.
+`alias_domains_list` returns an array in modern structured content. The legacy SDK projection uses
+`{ result: [...] }` there, while the text stays an array.
+
 Cancellation propagates from an MCP request to its active SimpleLogin request, including response
 body reads and bounded pagination. A cancelled or timed out mutation may have reached SimpleLogin.
 Inspect its state before retrying.
@@ -72,6 +77,15 @@ same-origin deployment or a reverse proxy that handles CORS, then add the exact 
 `tools/list` with the server's [tool selection](../../reference/configuration/#tool-selection). An
 empty list can be intentional. If enabled, the [account statistics
 tool](../../reference/tools/#account_get_stats) checks API access with a read-only request.
+
+For explicit, sanitized protocol evidence, use the separate
+[read-only compatibility smoke](https://github.com/enthouan/simplelogin-mcp/blob/main/docs/live-smoke-test.md#read-only-protocol-compatibility).
+It reports the requested mode, negotiated protocol era and version, and whether the complete
+27-tool catalog was discovered. It calls only `account_get_stats`, validates its structured result
+against the tool schema, and confirms that the JSON text represents the same value. It does not
+print account counts. A subset, empty, or invalid catalog stops before the account read, so run this
+check against an instance with the full catalog selected. This evidence checks the server and
+transport. It does not certify a named client or a mutating workflow.
 
 For a failed connection, check [startup events](../../guides/operations/#startup-events) and
 [troubleshoot the transport](../../guides/troubleshooting/). Keep credentials and account details private.
