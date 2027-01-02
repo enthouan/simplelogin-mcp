@@ -111,7 +111,8 @@ Keep endpoint changes small and traceable:
    `request()` helper owns authentication, timeouts, error parsing, redaction, and response
    validation.
 4. Register the MCP tool in [src/tools/](src/tools) with clear input descriptions and annotations
-   from [src/tools/catalog.ts](src/tools/catalog.ts).
+   from [src/tools/catalog.ts](src/tools/catalog.ts), plus an explicit output schema for its
+   normalized public success result.
 5. Add focused unit tests for client behavior, tool registration, local guardrails, and error
    handling. Tests must use stubs and fixtures, not live credentials.
 6. Update public docs: [README.md](README.md), [TOOL_CATALOG.md](TOOL_CATALOG.md), and
@@ -137,6 +138,14 @@ rendering of that source, and [test/tools.test.ts](test/tools.test.ts) checks th
 
 When a tool changes, update the catalog source and the public docs together, regenerate
 `TOOL_CATALOG.md`, and confirm `pnpm test` still passes.
+
+Successful tools validate one public value against `outputSchema` and use that value for both
+`structuredContent` and the existing pretty-printed JSON text. Test the advertised JSON Schema
+against actual results. Keep safe errors under `isError: true` without structured success data.
+Only `alias_domains_list` returns an array. Modern clients receive it directly. Legacy clients
+receive `{ result: [...] }` in `structuredContent`, while the JSON text stays an array. A top-level
+primitive would use the same wrapper, including `false`, `0`, `""` and `null`. No current tool
+returns a primitive.
 
 ## Branch And Pull Request Hygiene
 

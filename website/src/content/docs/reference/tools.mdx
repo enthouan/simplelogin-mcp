@@ -19,8 +19,12 @@ input. Copy the filtered URL to share results, or follow a tool name for its per
 - **Idempotent** means repeating the same call has the same intended effect. Check the first
   result before retrying a tool marked **Not idempotent**.
 
-Successful calls return JSON in MCP text content. Failures marked `isError: true` carry a readable
-message.
+Successful calls return a schema-validated `structuredContent` value and the same pretty-printed
+JSON in text content for clients that use the text fallback. Only `alias_domains_list` returns an
+array. Modern clients receive the array directly. Legacy clients receive `{ result: [...] }` in
+`structuredContent`, while the JSON text stays an array. A top-level primitive would follow the same
+wrapping rule, including `false`, `0`, `""` and `null`. No current tool returns a primitive.
+Failures marked `isError: true` carry a readable message and no structured success data.
 
 </details>
 

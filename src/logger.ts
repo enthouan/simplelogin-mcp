@@ -9,7 +9,7 @@ type LogLevel = 'info' | 'warn' | 'error';
 const REDACTED = '[REDACTED]';
 const SECRET_KEY_PATTERN = /(?:api[_-]?key|auth(?:orization|entication)?|token|secret|password)/i;
 const HEADER_SECRET_PATTERNS = [
-  /\b(Authorization\s*:\s*Bearer\s+)[^\s,;}]+/gi,
+  /\b(Authorization\s*:\s*(?:(?:Bearer|Basic)\s+)?)[^\s,;}]+/gi,
   /\b(Authentication\s*:\s*)[^\s,;}]+/gi,
   /\b(SL_API_KEY\s*[:=]\s*)[^\s,;}]+/gi,
   /\b(MCP_AUTH_TOKEN\s*[:=]\s*)[^\s,;}]+/gi,
@@ -26,6 +26,23 @@ export function redactSecrets(text: string, additionalSecrets: readonly string[]
     redacted = redacted.replace(new RegExp(escapeRegExp(secret), 'g'), REDACTED);
   }
   return redacted;
+}
+
+/** Redact credential-like string values while preserving parsed response shape and keys. */
+export function redactPublicValue(
+  value: unknown,
+  additionalSecrets: readonly string[] = [],
+): unknown {
+  if (typeof value === 'string') return redactSecrets(value, additionalSecrets);
+  if (Array.isArray(value)) return value.map((item) => redactPublicValue(item, additionalSecrets));
+  if (value === null || typeof value !== 'object') return value;
+
+  return Object.fromEntries(
+    Object.entries(value).map(([key, nestedValue]) => [
+      key,
+      redactPublicValue(nestedValue, additionalSecrets),
+    ]),
+  );
 }
 
 /** Recursively redact structured metadata while preserving non-sensitive shape. */

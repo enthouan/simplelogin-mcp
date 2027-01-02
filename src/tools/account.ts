@@ -9,7 +9,16 @@
 import { z } from 'zod';
 import type { ToolRegistrar } from './index.js';
 import type { SimpleLoginClient } from '../client/simplelogin.js';
-import { ALIAS_GENERATORS, SENDER_FORMATS, RANDOM_ALIAS_SUFFIXES } from '../schemas/account.js';
+import {
+  ALIAS_GENERATORS,
+  SENDER_FORMATS,
+  RANDOM_ALIAS_SUFFIXES,
+  AccountStatsSchema,
+  NotificationListResponseSchema,
+  NotificationReadResponseSchema,
+  SettingSchema,
+  UserInfoSchema,
+} from '../schemas/account.js';
 import { toolAnnotations } from './catalog.js';
 import { runTool } from './helpers.js';
 
@@ -23,9 +32,10 @@ export function registerAccountTools(server: ToolRegistrar, client: SimpleLoginC
         'when available. A successful response confirms access with the configured API key. ' +
         'SimpleLogin can reject an invalid key with HTTP 401. The tool reports that response ' +
         'as an MCP error (isError=true). Read the error text to diagnose the failure.',
+      outputSchema: UserInfoSchema,
       annotations: toolAnnotations('account_get_info'),
     },
-    (ctx) => runTool(() => client.getUserInfo(ctx.mcpReq.signal)),
+    (ctx) => runTool(UserInfoSchema, () => client.getUserInfo(ctx.mcpReq.signal)),
   );
 
   server.registerTool(
@@ -36,9 +46,10 @@ export function registerAccountTools(server: ToolRegistrar, client: SimpleLoginC
         "Return the account's lifetime counters: number of aliases (nb_alias) and number of " +
         'emails forwarded (nb_forward), replied to (nb_reply), and blocked (nb_block) across ' +
         'all aliases. Use alias_activity_list for the per-alias breakdown behind these totals.',
+      outputSchema: AccountStatsSchema,
       annotations: toolAnnotations('account_get_stats'),
     },
-    (ctx) => runTool(() => client.getStats(ctx.mcpReq.signal)),
+    (ctx) => runTool(AccountStatsSchema, () => client.getStats(ctx.mcpReq.signal)),
   );
 
   server.registerTool(
@@ -59,10 +70,13 @@ export function registerAccountTools(server: ToolRegistrar, client: SimpleLoginC
           .optional()
           .describe('Zero-based page number; 20 notifications per page. Defaults to 0.'),
       }),
+      outputSchema: NotificationListResponseSchema,
       annotations: toolAnnotations('notification_list'),
     },
     (args, ctx) =>
-      runTool(() => client.listNotifications({ pageId: args.page_id ?? 0 }, ctx.mcpReq.signal)),
+      runTool(NotificationListResponseSchema, () =>
+        client.listNotifications({ pageId: args.page_id ?? 0 }, ctx.mcpReq.signal),
+      ),
   );
 
   server.registerTool(
@@ -79,10 +93,13 @@ export function registerAccountTools(server: ToolRegistrar, client: SimpleLoginC
           .int()
           .describe('Numeric id of the notification to mark as read.'),
       }),
+      outputSchema: NotificationReadResponseSchema,
       annotations: toolAnnotations('notification_mark_read'),
     },
     (args, ctx) =>
-      runTool(() => client.markNotificationRead(args.notification_id, ctx.mcpReq.signal)),
+      runTool(NotificationReadResponseSchema, () =>
+        client.markNotificationRead(args.notification_id, ctx.mcpReq.signal),
+      ),
   );
 
   server.registerTool(
@@ -95,9 +112,10 @@ export function registerAccountTools(server: ToolRegistrar, client: SimpleLoginC
         'for random aliases), sender_format (how the original sender appears in forwarded ' +
         'mail), and random_alias_suffix (suffix style for random and on-the-fly aliases). ' +
         'Change them with settings_update.',
+      outputSchema: SettingSchema,
       annotations: toolAnnotations('settings_get'),
     },
-    (ctx) => runTool(() => client.getSettings(ctx.mcpReq.signal)),
+    (ctx) => runTool(SettingSchema, () => client.getSettings(ctx.mcpReq.signal)),
   );
 
   server.registerTool(
@@ -141,10 +159,11 @@ export function registerAccountTools(server: ToolRegistrar, client: SimpleLoginC
               '"random_string".',
           ),
       }),
+      outputSchema: SettingSchema,
       annotations: toolAnnotations('settings_update'),
     },
     (args, ctx) =>
-      runTool(() =>
+      runTool(SettingSchema, () =>
         client.updateSettings(
           {
             aliasGenerator: args.alias_generator,

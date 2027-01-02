@@ -8,6 +8,12 @@
 import { z } from 'zod';
 import type { ToolRegistrar } from './index.js';
 import type { SimpleLoginClient } from '../client/simplelogin.js';
+import {
+  ContactCreateResponseSchema,
+  ContactDeleteResponseSchema,
+  ContactListResponseSchema,
+  ContactToggleResponseSchema,
+} from '../schemas/contact.js';
 import { toolAnnotations } from './catalog.js';
 import { runTool } from './helpers.js';
 
@@ -32,10 +38,11 @@ export function registerContactTools(server: ToolRegistrar, client: SimpleLoginC
           .optional()
           .describe('Zero-based page number; 20 contacts per page. Defaults to 0.'),
       }),
+      outputSchema: ContactListResponseSchema,
       annotations: toolAnnotations('contact_list'),
     },
     (args, ctx) =>
-      runTool(() =>
+      runTool(ContactListResponseSchema, () =>
         client.listAliasContacts(
           { aliasId: args.alias_id, pageId: args.page_id ?? 0 },
           ctx.mcpReq.signal,
@@ -64,10 +71,11 @@ export function registerContactTools(server: ToolRegistrar, client: SimpleLoginC
             'Recipient address, optionally with a display name: "Name <addr@example.com>".',
           ),
       }),
+      outputSchema: ContactCreateResponseSchema,
       annotations: toolAnnotations('contact_create'),
     },
     (args, ctx) =>
-      runTool(() =>
+      runTool(ContactCreateResponseSchema, () =>
         client.createContact({ aliasId: args.alias_id, contact: args.contact }, ctx.mcpReq.signal),
       ),
   );
@@ -88,10 +96,11 @@ export function registerContactTools(server: ToolRegistrar, client: SimpleLoginC
           .boolean()
           .describe('Desired state: true to block forwarding from the contact, false to allow it.'),
       }),
+      outputSchema: ContactToggleResponseSchema,
       annotations: toolAnnotations('contact_set_blocked'),
     },
     (args, ctx) =>
-      runTool(() =>
+      runTool(ContactToggleResponseSchema, () =>
         client.setContactBlocked(args.alias_id, args.contact_id, args.blocked, ctx.mcpReq.signal),
       ),
   );
@@ -111,8 +120,12 @@ export function registerContactTools(server: ToolRegistrar, client: SimpleLoginC
           .literal(true)
           .describe('Must be set to true to confirm this permanent, irreversible deletion.'),
       }),
+      outputSchema: ContactDeleteResponseSchema,
       annotations: toolAnnotations('contact_delete'),
     },
-    (args, ctx) => runTool(() => client.deleteContact(args.contact_id, ctx.mcpReq.signal)),
+    (args, ctx) =>
+      runTool(ContactDeleteResponseSchema, () =>
+        client.deleteContact(args.contact_id, ctx.mcpReq.signal),
+      ),
   );
 }

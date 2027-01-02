@@ -5,6 +5,8 @@
  */
 import { z } from 'zod';
 
+export const CUSTOM_DOMAIN_TRASH_MAX_LIMIT = 500;
+
 /** A single domain usable for alias creation. */
 export const DomainSchema = z.object({
   domain: z.string(),
@@ -53,3 +55,13 @@ export const CustomDomainTrashResponseSchema = z.object({
   ),
 });
 export type CustomDomainTrashResponse = z.infer<typeof CustomDomainTrashResponseSchema>;
+
+/** A normalized, bounded page of deleted aliases for one custom domain. */
+export const CustomDomainTrashListResultSchema = z.object({
+  aliases: CustomDomainTrashResponseSchema.shape.aliases,
+  page_id: z.number().int().min(0),
+  limit: z.number().int().min(1).max(CUSTOM_DOMAIN_TRASH_MAX_LIMIT),
+  returned: z.number().int().min(0).max(CUSTOM_DOMAIN_TRASH_MAX_LIMIT),
+  total: z.number().int().min(0),
+  more: z.boolean(),
+});
