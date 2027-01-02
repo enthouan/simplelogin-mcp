@@ -19,6 +19,7 @@ Optional:
   to the spawned server; for HTTP, start the HTTP server with the same value.
 - `MCP_AUTH_TOKEN`: bearer token for an HTTP server that requires `Authorization`.
 - `SMOKE_TRANSPORT`: `stdio`, `http`, or `all`. Defaults to `stdio`.
+- `SMOKE_PROTOCOL_MODE`: `legacy` or `modern`. Defaults to `modern` for both smoke commands.
 - `SMOKE_HTTP_URL`: MCP endpoint for HTTP mode. Defaults to `http://127.0.0.1:3000/mcp`.
 - `SMOKE_CONTACT`: `create` or `skip`. Defaults to `create`. Missing contact tools and impossible
   `existed: true` responses fail the smoke when contact coverage is requested; premium/API
@@ -30,6 +31,32 @@ Optional:
   before any MCP connection or live mutation. The runner refuses to overwrite an existing file and
   exits before the smoke if it cannot reserve the path. Keep it outside the repository and delete it
   after any required manual cleanup.
+
+## Read-only protocol compatibility
+
+`pnpm smoke:compatibility` selects a protocol mode and transport, then verifies negotiated protocol
+evidence, the exact 27-tool catalog, and the read-only `account_get_stats` result. It does not create
+aliases or contacts and does not reserve a recovery file. A mode mismatch or invalid result stops
+the check before it can report success. Output includes the requested mode, negotiated era and
+version when available, catalog count, and a success status without account counts. For stdio, tool
+selection variables are forwarded verbatim to the child server. If the catalog is filtered, empty,
+or invalid, the smoke stops before `account_get_stats` and no stats are read.
+
+For stdio, provide `SL_API_KEY` to the command environment. For HTTP, connect to an already running
+server and provide `MCP_AUTH_TOKEN` when that server requires bearer authentication. The HTTP client
+rejects redirects. Use `--transport all` to check both transports with the same selected mode.
+Leave `SMOKE_PRIVATE_RECOVERY_FILE` and `SMOKE_CONTACT` unset when running this compatibility path.
+
+```bash
+pnpm smoke:compatibility -- --transport stdio --protocol-mode legacy
+pnpm smoke:compatibility -- --transport stdio --protocol-mode modern
+pnpm smoke:compatibility -- --transport http --http-url http://127.0.0.1:3000/mcp --protocol-mode modern
+```
+
+`--protocol-mode legacy` requires the 2025-era `2025-11-25` initialize handshake. `--protocol-mode
+modern` pins the `2026-07-28` revision and fails if it is unavailable. This path accepts only
+transport, protocol mode, endpoint, stdio server path, and timeout options. Contact and recovery
+options belong to the separate live mutation smoke.
 
 ## Stdio
 
@@ -43,7 +70,7 @@ Put `SL_API_KEY` in the ignored `.env` file, then load it only for the smoke pro
   set -a
   . ./.env
   set +a
-  pnpm smoke:live -- --transport stdio
+  pnpm smoke:live -- --transport stdio --protocol-mode modern
 )
 ```
 
@@ -73,7 +100,7 @@ Run the smoke test in another:
   set -a
   . ./.env
   set +a
-  pnpm smoke:live -- --transport http --http-url http://127.0.0.1:3000/mcp
+  pnpm smoke:live -- --transport http --http-url http://127.0.0.1:3000/mcp --protocol-mode modern
 )
 ```
 
@@ -119,10 +146,11 @@ still force the process down immediately.
 
 ## Retaining Safe Evidence
 
-The CLI prints a deliberately limited evidence record: transport, overall status, the exact
-tool-discovery count/match, step names and statuses, contact attempted/skipped state, and cleanup
-statuses. It omits run ids, artifact fields, cleanup ids and errors, account responses, addresses,
-contact values, and failure messages. A successful release-candidate contact check requires
+The mutating CLI prints a deliberately limited evidence record: transport, overall status, requested
+and negotiated protocol mode, the exact tool-discovery count/match, step names and statuses, contact
+attempted/skipped state, and cleanup statuses. It omits run ids, artifact fields, cleanup ids and
+errors, account responses, addresses, contact values, and failure messages. A successful
+release-candidate contact check requires
 `attempted: true`, `skipped: false`, and successful contact and alias cleanup; a premium/API skip
 does not satisfy that criterion.
 

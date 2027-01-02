@@ -65,6 +65,12 @@ that the HTTP process is serving requests and reports its version. It does not v
 the names with the instance's [tool selection](../../reference/configuration/#tool-selection).
 To check upstream access, use an enabled read-only tool, such as `account_get_stats` if available.
 
+For explicit transport and protocol evidence from a checkout, use the
+[read-only compatibility smoke](https://github.com/enthouan/simplelogin-mcp/blob/main/docs/live-smoke-test.md#read-only-protocol-compatibility).
+It checks the requested negotiation, the complete 27-tool catalog, and schema-valid account stats
+without printing account values. It makes no account call when the protocol does not match or the
+catalog is filtered, empty, or invalid. This evidence does not certify a named MCP client.
+
 ### Startup events
 
 At the default log level, look in the MCP client's server stderr log for stdio, the service

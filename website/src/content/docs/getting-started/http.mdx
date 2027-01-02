@@ -46,6 +46,12 @@ allowlist configured separately.
 For IPv6 loopback, set `HOST=::1`. Bracketed IPv6 bind values such as `[::1]` are normalized for the
 listener.
 
+For a non-loopback direct listener, use a concrete Host allowlist entry that matches the hostname
+your client sends. For example, configure `HOST=0.0.0.0`, `MCP_ALLOWED_HOSTS=api.example.test`, and
+`MCP_AUTH_TOKEN` in the server environment, then terminate TLS at a reverse proxy that forwards
+`Host: api.example.test`. The wildcard bind does not make arbitrary Host values valid. Keep the
+browser-origin allowlist separate.
+
 The MCP SDK implementation is version 2, while MCP protocol revisions are date-based. This server
 supports the 2025-era initialize handshake and the 2026-07-28 protocol, and serves stateless JSON
 responses for both. Disconnecting an HTTP request cancels its in-flight SimpleLogin request. If a
@@ -56,6 +62,16 @@ mutation was underway, inspect its state before retrying because SimpleLogin may
 The health endpoint checks the HTTP process. Use MCP discovery to verify which tools it exposes.
 
 <VerifySetup />
+
+From the repository checkout, run this read-only compatibility smoke to check the protocol against
+an already running endpoint without creating test data.
+
+```bash
+pnpm smoke:compatibility -- --transport http --http-url http://127.0.0.1:3000/mcp --protocol-mode modern
+```
+
+Provide `MCP_AUTH_TOKEN` in the command environment when required. The smoke rejects redirects,
+requires the full 27-tool catalog, and calls only `account_get_stats`.
 
 Use [Operations](../../guides/operations/) for process inspection, credential rotation, upgrades,
 rollback, and shutdown.

@@ -88,6 +88,10 @@ SIMPLELOGIN_DISABLED_TOOLS=alias_activity_list
 To expose an empty catalog intentionally, disable every enabled tool. For example, setting both
 lists to `alias_get` lets the server initialize and makes `tools/list` return `{"tools":[]}`.
 
+The protocol compatibility smoke requires the full catalog. It stops before `account_get_stats` if
+selectors expose a subset or no tools, so it cannot be used to confirm a filtered deployment's API
+access.
+
 Restart the server after changing either setting. For Compose, run `docker compose up -d` to
 recreate the service with the new environment. Reconnect clients and [verify the listed tool
 names](../../getting-started/clients/#verify-the-connection-safely).
@@ -109,6 +113,9 @@ hostname that clients use to reach the server. Do not include a scheme or port. 
 must be from 1 through 65535. Wildcard binds such as `0.0.0.0` and `::` never permit wildcard Host
 values or trust arbitrary names. Forwarded Host headers are not trusted, so configure the proxy to
 pass the expected Host explicitly.
+For a non-loopback bind behind a proxy, an example is `HOST=0.0.0.0` with
+`MCP_ALLOWED_HOSTS=api.example.test`. Configure the proxy to send that Host and keep the bearer
+token and TLS enabled.
 
 <Aside type="danger" title="Public plain HTTP is not safe">
   For LAN or internet access, keep `MCP_AUTH_TOKEN` enabled and terminate TLS at a reverse proxy.

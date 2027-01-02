@@ -6,6 +6,8 @@
 - Validate HTTP Host independently from browser Origin and document reverse-proxy host allowlists. ([Direct Node.js — Streamable HTTP](https://simplelogin-mcp.com/getting-started/http/) · [#198](https://github.com/enthouan/simplelogin-mcp/pull/198))
 - Propagate request cancellation to SimpleLogin and report uncertain mutation outcomes safely. ([Security & Data](https://simplelogin-mcp.com/guides/security/) · [#198](https://github.com/enthouan/simplelogin-mcp/pull/198))
 - Return schema-validated structured results for all 27 tools while keeping their pretty-printed JSON text. ([Tool catalog](https://simplelogin-mcp.com/reference/tools/) · [#199](https://github.com/enthouan/simplelogin-mcp/pull/199))
+- Exercise explicit legacy and modern protocol modes over stdio and authenticated HTTP with a read-only compatibility smoke path. ([Client compatibility](https://simplelogin-mcp.com/getting-started/compatibility/) · [#200](https://github.com/enthouan/simplelogin-mcp/pull/200))
+- Redact configured MCP bearer values when upstream API responses repeat them in errors or validated results. ([Security & Data](https://simplelogin-mcp.com/guides/security/) · [#200](https://github.com/enthouan/simplelogin-mcp/pull/200))
 
 ## v1.1.0
 

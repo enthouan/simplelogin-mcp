@@ -178,6 +178,8 @@ export interface SimpleLoginClientOptions {
   apiUrl: string;
   apiKey: string;
   timeoutMs: number;
+  /** Additional values to redact when they appear in upstream responses or diagnostics. */
+  additionalRedactionSecrets?: readonly string[];
   /** Fetch implementation to use. Defaults to the global `fetch`. */
   fetch?: FetchLike;
 }
@@ -206,12 +208,18 @@ export type AliasListFilter = 'enabled' | 'disabled' | 'pinned';
 export class SimpleLoginClient {
   private readonly baseUrl: string;
   private readonly apiKey: string;
+  private readonly redactionSecrets: readonly string[];
   private readonly timeoutMs: number;
   private readonly fetchImpl: FetchLike;
 
   constructor(options: SimpleLoginClientOptions) {
     this.baseUrl = options.apiUrl.replace(/\/+$/, '');
     this.apiKey = options.apiKey;
+    this.redactionSecrets = [
+      ...new Set([options.apiKey, ...(options.additionalRedactionSecrets ?? [])]),
+    ]
+      .filter((secret) => secret.length > 0)
+      .sort((left, right) => right.length - left.length);
     this.timeoutMs = options.timeoutMs;
     // Bind to globalThis so the default fetch keeps its expected receiver.
     this.fetchImpl = options.fetch ?? ((input, init) => fetch(input, init));
@@ -951,10 +959,10 @@ export class SimpleLoginClient {
         method: options.method,
         status: response.status,
         statusText: response.statusText
-          ? redactSecrets(response.statusText, [this.apiKey])
+          ? redactSecrets(response.statusText, this.redactionSecrets)
           : undefined,
         responseBody: parsedBody.kind,
-        retryAfter: retryAfter ? redactSecrets(retryAfter, [this.apiKey]) : undefined,
+        retryAfter: retryAfter ? redactSecrets(retryAfter, this.redactionSecrets) : undefined,
       });
       throw new SimpleLoginAPIError(response.status, options.endpoint, message, parsedBody.body);
     }
@@ -964,7 +972,7 @@ export class SimpleLoginClient {
     // z.unknown() body untouched instead of walking an unbounded response tree.
     const validatedBody = options.schema.parse(parsedBody.body);
     if (options.schema instanceof z.ZodUnknown) return validatedBody;
-    return options.schema.parse(redactPublicValue(validatedBody, [this.apiKey]));
+    return options.schema.parse(redactPublicValue(validatedBody, this.redactionSecrets));
   }
 
   private throwIfCancelled(
@@ -1055,7 +1063,7 @@ export class SimpleLoginClient {
       message = fallback;
     }
 
-    return redactSecrets(message, [this.apiKey]);
+    return redactSecrets(message, this.redactionSecrets);
   }
 
   private toTransportError(
@@ -1090,7 +1098,7 @@ export class SimpleLoginClient {
     if (error instanceof RangeError && error.message.startsWith('Invalid request timeout ')) {
       return new SimpleLoginAPIError(0, endpoint, error.message);
     }
-    const detail = redactSecrets(this.errorDetail(error), [this.apiKey]);
+    const detail = redactSecrets(this.errorDetail(error), this.redactionSecrets);
     return new SimpleLoginAPIError(0, endpoint, `Network error: ${detail}${uncertainty}`);
   }
 

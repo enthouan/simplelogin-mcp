@@ -68,7 +68,11 @@ function deeplyNestedArrayJson(depth = 12_000): string {
  */
 function stubClient(
   respond: Response | ((call: RecordedCall) => Response | Promise<Response> | Promise<never>),
-  options: { apiKey?: string; timeoutMs?: number } = {},
+  options: {
+    apiKey?: string;
+    additionalRedactionSecrets?: readonly string[];
+    timeoutMs?: number;
+  } = {},
 ) {
   const calls: RecordedCall[] = [];
   const fetchImpl: FetchLike = (input, init = {}) => {
@@ -88,6 +92,7 @@ function stubClient(
   const client = new SimpleLoginClient({
     apiUrl: 'https://sl.example.com/',
     apiKey: options.apiKey ?? 'secret-key',
+    additionalRedactionSecrets: options.additionalRedactionSecrets,
     timeoutMs: options.timeoutMs ?? 1000,
     fetch: fetchImpl,
   });
@@ -822,6 +827,19 @@ describe('error mapping', () => {
     const error = (await client.getUserInfo().catch((e: unknown) => e)) as SimpleLoginAPIError;
     expect(error.message).toBe('bad [REDACTED]');
     expect(error.message).not.toContain('secret-key');
+  });
+
+  it('redacts overlapping additional secrets from validated public strings', async () => {
+    const shortSecret = 'synthetic-shared-token';
+    const longSecret = `${shortSecret}-long`;
+    const { client } = stubClient(
+      jsonResponse({ ...USER_INFO, name: `${longSecret} and ${shortSecret}` }),
+      { apiKey: shortSecret, additionalRedactionSecrets: [longSecret] },
+    );
+
+    await expect(client.getUserInfo()).resolves.toMatchObject({
+      name: '[REDACTED] and [REDACTED]',
+    });
   });
 
   it('redacts the configured API key from logged status text', async () => {

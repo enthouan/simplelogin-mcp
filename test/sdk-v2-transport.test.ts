@@ -2,14 +2,21 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
+import { createInterface } from 'node:readline';
 import {
   Client,
   InMemoryResponseCacheStore,
   StreamableHTTPClientTransport,
 } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
+import {
+  isValidReadOnlyStatsResult,
+  runReadOnlyCompatibility,
+} from '../src/smoke/compatibility.js';
+import { connectMcpSmokeClient, parseCliConfig } from '../src/smoke/live.js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TOOL_NAMES } from '../src/tools/catalog.js';
+import { VERSION } from '../src/version.js';
 
 const host = '127.0.0.1';
 const apiKey = 'sdk-v2-fixture-key';
@@ -27,6 +34,7 @@ let statsRequests = 0;
 let delayedStats = false;
 let cancelledUpstream = 0;
 let upstreamHits: string[] = [];
+let statsMode: 'success' | 'upstream-error' | 'malformed' = 'success';
 
 beforeAll(async () => {
   upstream = createServer((request, response) => {
@@ -40,8 +48,22 @@ beforeAll(async () => {
         });
         return;
       }
+      if (statsMode === 'upstream-error') {
+        response.writeHead(429, {
+          'Content-Type': 'application/json',
+          'Retry-After': '1',
+        });
+        response.end(JSON.stringify({ error: 'synthetic upstream failure' }));
+        return;
+      }
       response.writeHead(200, { 'Content-Type': 'application/json' });
-      response.end(JSON.stringify({ nb_alias: 3, nb_block: 1, nb_forward: 8, nb_reply: 2 }));
+      response.end(
+        JSON.stringify(
+          statsMode === 'malformed'
+            ? { nb_alias: 'invalid', nb_block: 1, nb_forward: 8, nb_reply: 2 }
+            : { nb_alias: 3, nb_block: 1, nb_forward: 8, nb_reply: 2 },
+        ),
+      );
       return;
     }
     response.writeHead(404, { 'Content-Type': 'application/json' });
@@ -63,6 +85,7 @@ beforeEach(() => {
   delayedStats = false;
   cancelledUpstream = 0;
   upstreamHits = [];
+  statsMode = 'success';
 });
 
 function serverEnvironment(
@@ -199,12 +222,14 @@ describe.each(transports)('SDK v2 over real %s transport', (transport) => {
       await withSdkClient(transport, mode, async (client, responses) => {
         expect(client.getProtocolEra()).toBe(era);
         expect(client.getNegotiatedProtocolVersion()).toBe(version);
+        expect(client.getServerVersion()).toEqual({ name: 'simplelogin-mcp', version: VERSION });
         expect(client.getServerCapabilities()?.tools).toBeDefined();
         const tools = (await client.listTools()).tools;
         expect(tools.map((tool) => tool.name)).toEqual(TOOL_NAMES);
 
         const result = await client.callTool({ name: 'account_get_stats', arguments: {} });
         expect(result.isError).not.toBe(true);
+        expect(isValidReadOnlyStatsResult(result)).toBe(true);
         expect(
           JSON.parse(result.content[0]?.type === 'text' ? result.content[0].text : ''),
         ).toEqual({
@@ -229,6 +254,24 @@ describe.each(transports)('SDK v2 over real %s transport', (transport) => {
           ).toBe(true);
         }
       });
+    },
+    30000,
+  );
+
+  it.each(protocolCases)(
+    'keeps $era upstream and malformed execution failures separate from structured success',
+    async ({ mode }) => {
+      for (const failureMode of ['upstream-error', 'malformed'] as const) {
+        statsMode = failureMode;
+        await withSdkClient(transport, mode, async (client) => {
+          const result = await client.callTool({ name: 'account_get_stats', arguments: {} });
+          expect(result.isError, failureMode).toBe(true);
+          expect(result.structuredContent, failureMode).toBeUndefined();
+          expect(statsRequests, failureMode).toBe(1);
+        });
+        statsRequests = 0;
+        statsMode = 'success';
+      }
     },
     30000,
   );
@@ -403,3 +446,119 @@ describe.each(transports)('SDK v2 over real %s transport', (transport) => {
     15000,
   );
 });
+
+it.each(protocolCases)(
+  'fails closed before a stdio read for $era when selectors hide, narrow, empty, or invalidate the catalog',
+  async ({ era }) => {
+    const connect = async (selection: Record<string, string> = {}) => {
+      const config = parseCliConfig(['--transport', 'stdio', '--protocol-mode', era], {
+        SL_API_KEY: apiKey,
+        SL_API_URL: apiUrl,
+        ...selection,
+      });
+      return runReadOnlyCompatibility({
+        transports: ['stdio'],
+        protocolMode: era,
+        clientFactory: (selectedTransport) =>
+          connectMcpSmokeClient(selectedTransport, config, { discardServerStderr: true }),
+      });
+    };
+
+    statsRequests = 0;
+    const fullCatalog = await connect();
+    expect(fullCatalog.ok).toBe(true);
+    expect(fullCatalog.summaries[0]?.toolDiscovery).toMatchObject({
+      expected: TOOL_NAMES.length,
+      discovered: TOOL_NAMES.length,
+      exactMatch: true,
+    });
+    expect(statsRequests).toBe(1);
+
+    const selectorCases: readonly { name: string; selection: Record<string, string> }[] = [
+      { name: 'excluded stats', selection: { SIMPLELOGIN_DISABLED_TOOLS: 'account_get_stats' } },
+      {
+        name: 'subset catalog',
+        selection: { SIMPLELOGIN_ENABLED_TOOLS: 'account_get_stats,alias_list' },
+      },
+      {
+        name: 'empty catalog',
+        selection: {
+          SIMPLELOGIN_ENABLED_TOOLS: 'account_get_stats',
+          SIMPLELOGIN_DISABLED_TOOLS: 'account_get_stats',
+        },
+      },
+      { name: 'invalid selector', selection: { SIMPLELOGIN_ENABLED_TOOLS: 'not_a_tool' } },
+      { name: 'blank selector', selection: { SIMPLELOGIN_ENABLED_TOOLS: '  ' } },
+      { name: 'empty selector', selection: { SIMPLELOGIN_ENABLED_TOOLS: '' } },
+    ];
+
+    for (const selectorCase of selectorCases) {
+      statsRequests = 0;
+      const summary = await connect(selectorCase.selection);
+      expect(summary.ok, selectorCase.name).toBe(false);
+      expect(summary.summaries[0]?.stats, selectorCase.name).toBe('not_called');
+      expect(statsRequests, selectorCase.name).toBe(0);
+    }
+  },
+  60000,
+);
+
+it('accepts modern discovery metadata on raw stdio while SDK clients negotiate through the probe sibling', async () => {
+  const child = spawn(process.execPath, ['dist/index.js'], {
+    cwd: process.cwd(),
+    env: serverEnvironment('stdio'),
+    stdio: ['pipe', 'pipe', 'ignore'],
+  });
+  const lines = createInterface({ input: child.stdout });
+  try {
+    const responseLine = new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Raw stdio discovery timed out')), 10_000);
+      lines.once('line', (line) => {
+        clearTimeout(timer);
+        resolve(line);
+      });
+      child.once('exit', () => {
+        clearTimeout(timer);
+        reject(new Error('Raw stdio server exited before discovery'));
+      });
+    });
+    child.stdin.write(
+      `${JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'server/discover',
+        params: {
+          _meta: {
+            'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+            'io.modelcontextprotocol/clientInfo': { name: 'raw-stdio-test', version: '1.0.0' },
+            'io.modelcontextprotocol/clientCapabilities': {},
+          },
+        },
+      })}\n`,
+    );
+    const raw = JSON.parse(await responseLine) as {
+      result?: {
+        supportedVersions?: unknown;
+        resultType?: unknown;
+        _meta?: Record<string, unknown>;
+      };
+    };
+    expect(raw.result).toMatchObject({
+      resultType: 'complete',
+      supportedVersions: ['2026-07-28'],
+      _meta: {
+        'io.modelcontextprotocol/serverInfo': {
+          name: 'simplelogin-mcp',
+          version: VERSION,
+        },
+      },
+    });
+  } finally {
+    lines.close();
+    if (child.exitCode === null) {
+      const closed = once(child, 'close');
+      child.kill('SIGTERM');
+      await closed;
+    }
+  }
+}, 15000);

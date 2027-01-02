@@ -238,6 +238,12 @@ Connect the client and compare the names returned by `tools/list` with the confi
 Discovery requires no call to SimpleLogin. To verify API access as well, you can run
 `account_get_stats` if it is enabled. This read-only tool returns aggregate account counts.
 
+The server uses TypeScript MCP SDK v2 and supports the legacy `2025-11-25` and modern `2026-07-28`
+protocol revisions. The SDK package version and the date-based protocol revision are separate
+versions. Successful tools provide `structuredContent` and retain their JSON text for clients that
+read text output. See the [compatibility guide](https://simplelogin-mcp.com/getting-started/compatibility/)
+for protocol, transport, caching, cancellation, and structured-result details.
+
 ## Self-hosted SimpleLogin
 
 Set `SL_API_URL` to the self-hosted web-app origin without an `/api` suffix, and create
@@ -269,8 +275,9 @@ pnpm commands do not automatically load `.env`; the [Direct Node.js example](#di
 shows how to load it in a subshell.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for endpoint patterns, catalog generation, testing, and pull
-request expectations. Live SimpleLogin smoke tests are manual and opt-in because they create a
-temporary alias; use [docs/live-smoke-test.md](docs/live-smoke-test.md) and verify cleanup.
+request expectations. The live mutation smoke is manual and opt-in because it creates a temporary
+alias. The separate compatibility smoke calls only read-only `account_get_stats`. Both are described
+in [docs/live-smoke-test.md](docs/live-smoke-test.md).
 
 ### Architecture
 
@@ -284,7 +291,10 @@ flow.
 
 Treat `SL_API_KEY` like a password. Local stdio opens no listener. Streamable HTTP binds to
 loopback by default and refuses normal unauthenticated non-loopback startup. Any LAN or public
-deployment should keep `MCP_AUTH_TOKEN` enabled and terminate TLS at a reverse proxy.
+deployment should keep `MCP_AUTH_TOKEN` enabled and terminate TLS at a reverse proxy. Configure
+`MCP_ALLOWED_HOSTS` with the exact bare hostname the proxy sends, for example
+`MCP_ALLOWED_HOSTS=api.example.test` when `HOST=0.0.0.0`. See the
+[HTTP setup guide](https://simplelogin-mcp.com/getting-started/http/) before changing exposure.
 
 Read [SECURITY.md](SECURITY.md) before reporting a vulnerability. Use [SUPPORT.md](SUPPORT.md) for
 questions and non-security bugs.

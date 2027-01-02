@@ -33,6 +33,7 @@ function main(): void {
       apiUrl: config.apiUrl,
       apiKey: config.apiKey,
       timeoutMs: config.requestTimeoutMs,
+      additionalRedactionSecrets: config.mcpAuthToken ? [config.mcpAuthToken] : [],
     });
 
     if (config.transport === 'stdio') {

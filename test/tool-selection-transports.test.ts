@@ -53,11 +53,26 @@ type ExpectedIssue = Omit<ConfigurationError['issues'][number], 'message'> & { m
 let upstream: Server;
 let apiUrl: string;
 const requests: string[] = [];
+const apiAuthenticationObserved: boolean[] = [];
+const bearerForwardedUpstream: boolean[] = [];
+let echoAuthSecretsInStatsError = false;
 
 beforeAll(async () => {
   upstream = createServer((req, res) => {
     const route = `${req.method} ${req.url}`;
     requests.push(route);
+    if (route === 'GET /api/stats') {
+      apiAuthenticationObserved.push(req.headers['authentication'] === apiKey);
+      bearerForwardedUpstream.push(req.headers.authorization !== undefined);
+      if (echoAuthSecretsInStatsError) {
+        res.writeHead(429, `rate limited ${authToken}`, {
+          'Content-Type': 'application/json',
+          'Retry-After': authToken,
+        });
+        res.end(JSON.stringify({ error: `upstream ${apiKey} ${authToken}` }));
+        return;
+      }
+    }
     const fixtures: Record<string, unknown> = {
       'GET /api/v2/aliases?page_id=0': { aliases: [alias] },
       'GET /api/aliases/7': alias,
@@ -87,6 +102,9 @@ afterAll(async () => {
 
 beforeEach(() => {
   requests.length = 0;
+  apiAuthenticationObserved.length = 0;
+  bearerForwardedUpstream.length = 0;
+  echoAuthSecretsInStatsError = false;
 });
 
 async function listen(server: Server): Promise<number> {
@@ -143,7 +161,7 @@ async function expectConfigurationFailure(env: Environment, issues: ExpectedIssu
 
 async function withServer<T>(
   env: Environment,
-  run: (exchange: Exchange, ready: unknown, url?: URL) => Promise<T>,
+  run: (exchange: Exchange, ready: unknown, url?: URL, readStderr?: () => string) => Promise<T>,
 ): Promise<T> {
   const port = env['TRANSPORT'] === 'http' ? await unusedPort() : undefined;
   const url = port ? new URL(`http://${host}:${port}/mcp`) : undefined;
@@ -191,7 +209,7 @@ async function withServer<T>(
       timestamp: utcTimestamp,
     });
     expect(stdout).toBe('');
-    result = await run(exchange, ready, url);
+    result = await run(exchange, ready, url, () => stderr);
   } finally {
     child.kill('SIGTERM');
     await closed;
@@ -648,7 +666,37 @@ it('keeps malformed modern envelopes and HTTP metadata on the modern validation 
     });
     expect(validBody.result?.tools?.map((tool) => tool.name)).toEqual(inspection);
 
+    const discovery = await send(modernBody('server/discover'), {
+      'Mcp-Method': 'server/discover',
+    });
+    expect(discovery.status).toBe(200);
+    expect(discovery.contentType).toContain('application/json');
+    expect(discovery.body).toMatchObject({
+      jsonrpc: '2.0',
+      result: {
+        resultType: 'complete',
+        supportedVersions: ['2026-07-28'],
+        ttlMs: 0,
+        cacheScope: 'private',
+        _meta: {
+          'io.modelcontextprotocol/serverInfo': {
+            name: 'simplelogin-mcp',
+            version: VERSION,
+          },
+        },
+      },
+    });
+
     await checkError(modernBody(), { 'Mcp-Method': 'tools/call' }, -32020);
+    await checkError(modernBody(), { 'Mcp-Protocol-Version': modernVersion }, -32020, [
+      'Mcp-Method',
+    ]);
+    await checkError(
+      modernBody('tools/call', { name: 'account_get_stats', arguments: {} }),
+      { 'Mcp-Method': 'tools/call' },
+      -32020,
+      ['Mcp-Name'],
+    );
     await checkError(modernBody(), {}, -32020, ['Mcp-Protocol-Version']);
     await checkError(modernBody(), { 'Mcp-Protocol-Version': '2025-11-25' }, -32020);
     await checkError(
@@ -769,3 +817,75 @@ it('keeps bearer and Origin checks on the restricted HTTP endpoint', async () =>
     },
   );
 }, 15000);
+
+it.each(['legacy', 'modern'] as const)(
+  'redacts configured bearer values echoed by the upstream error and log metadata in %s mode',
+  async (protocolMode) => {
+    echoAuthSecretsInStatsError = true;
+    await withServer(
+      environment('http', apiUrl, { SIMPLELOGIN_ENABLED_TOOLS: 'account_get_stats' }),
+      async (exchange, _ready, _url, readStderr) => {
+        let result: { isError?: boolean; content?: { type: string; text?: string }[] };
+        if (protocolMode === 'legacy') {
+          const client = await connect(exchange);
+          result = await client.callTool({ name: 'account_get_stats', arguments: {} });
+        } else {
+          if (!_url) throw new Error('Expected an HTTP endpoint');
+          const response = await fetch(_url, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${authToken}`,
+              'Content-Type': 'application/json',
+              Accept: 'application/json',
+              'Mcp-Protocol-Version': '2026-07-28',
+              'Mcp-Method': 'tools/call',
+              'Mcp-Name': 'account_get_stats',
+            },
+            body: JSON.stringify({
+              jsonrpc: '2.0',
+              id: 91,
+              method: 'tools/call',
+              params: {
+                name: 'account_get_stats',
+                arguments: {},
+                _meta: {
+                  'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+                  'io.modelcontextprotocol/clientInfo': {
+                    name: 'redaction-test',
+                    version: '1.0.0',
+                  },
+                  'io.modelcontextprotocol/clientCapabilities': {},
+                },
+              },
+            }),
+          });
+          expect(response.status).toBe(200);
+          const body = (await response.json()) as {
+            result?: { isError?: boolean; content?: { type: string; text?: string }[] };
+          };
+          result = body.result ?? {};
+        }
+        await vi.waitFor(() =>
+          expect(readStderr?.() ?? '').toContain('SimpleLogin API request failed'),
+        );
+        const resultText =
+          result.content
+            ?.filter((block) => block.type === 'text')
+            .map((block) => block.text ?? '')
+            .join('\n') ?? '';
+        const stderr = readStderr?.() ?? '';
+
+        expect(result.isError).toBe(true);
+        for (const secret of [apiKey, authToken]) {
+          expect(resultText).not.toContain(secret);
+          expect(stderr).not.toContain(secret);
+        }
+        expect(stderr).toContain('[REDACTED]');
+        expect(apiAuthenticationObserved).toEqual([true]);
+        expect(bearerForwardedUpstream).toEqual([false]);
+        expect(requests).toEqual(['GET /api/stats']);
+      },
+    );
+  },
+  15000,
+);

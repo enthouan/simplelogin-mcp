@@ -25,6 +25,7 @@ import {
   writeSmokeRecoveryFile,
   type SmokeArtifacts,
   type SmokeMcpClient,
+  type SmokeProtocolEvidence,
   type SmokeRunNaming,
 } from '../src/smoke/live.js';
 
@@ -40,7 +41,16 @@ class FakeSmokeClient implements SmokeMcpClient {
       string,
       (args: Record<string, unknown>) => Record<string, unknown> | Promise<Record<string, unknown>>
     >,
+    private readonly protocolEvidence: SmokeProtocolEvidence = {
+      requested: 'modern',
+      era: 'modern',
+      version: '2026-07-28',
+    },
   ) {}
+
+  getProtocolEvidence(): SmokeProtocolEvidence {
+    return this.protocolEvidence;
+  }
 
   listTools(): Promise<string[]> {
     this.calls.push({ name: 'listTools' });
@@ -55,6 +65,15 @@ class FakeSmokeClient implements SmokeMcpClient {
     const handler = this.handlers[name];
     if (!handler) throw new Error(`unexpected tool call ${name}`);
     return (await handler(args)) as T;
+  }
+
+  async callToolResult(name: string, args: Record<string, unknown> = {}): Promise<unknown> {
+    const result = await this.callTool(name, args);
+    return {
+      isError: false,
+      content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
+      structuredContent: result,
+    };
   }
 
   close(): Promise<void> {
@@ -130,6 +149,7 @@ describe('live smoke runner logic', () => {
     });
 
     expect(summary.ok).toBe(true);
+    expect(summary.protocol).toEqual({ requested: 'modern', era: 'modern', version: '2026-07-28' });
     expect(summary.toolDiscovery).toEqual({
       expected: 27,
       discovered: 27,
@@ -176,6 +196,30 @@ describe('live smoke runner logic', () => {
     expect(summary.failure?.step).toBe('read temporary alias');
     expect(summary.cleanup.alias.status).toBe('succeeded');
     expect(client.calls.some((call) => call.name === 'alias_delete')).toBe(true);
+  });
+
+  it('stops before discovery and account calls when the negotiated mode is wrong', async () => {
+    const client = new FakeSmokeClient(
+      ALL_TOOLS,
+      {},
+      {
+        requested: 'legacy',
+        era: 'modern',
+        version: '2026-07-28',
+      },
+    );
+
+    const summary = await runSmokeTest({
+      transport: 'stdio',
+      protocolMode: 'legacy',
+      clientFactory: () => Promise.resolve(client),
+    });
+
+    expect(summary.ok).toBe(false);
+    expect(summary.protocol).toEqual({ requested: 'legacy', era: 'modern', version: '2026-07-28' });
+    expect(summary.failure?.step).toBe('verify negotiated protocol');
+    expect(client.calls).toEqual([]);
+    expect(client.closed).toBe(true);
   });
 
   it('recovers and cleans up an alias when create fails after the alias exists', async () => {
@@ -974,9 +1018,45 @@ describe('live smoke runner logic', () => {
     expect(config.privateRecoveryFile).toBe('/private/recovery.json');
   });
 
+  it('selects the requested protocol mode from the live smoke CLI', () => {
+    expect(
+      parseCliConfig(['--transport', 'http', '--protocol-mode', 'legacy'], {}).protocolMode,
+    ).toBe('legacy');
+    expect(
+      parseCliConfig([], { SMOKE_TRANSPORT: 'http', SMOKE_PROTOCOL_MODE: 'modern' }).protocolMode,
+    ).toBe('modern');
+    expect(() => parseCliConfig(['--transport', 'http', '--protocol-mode', 'auto'], {})).toThrow(
+      'SMOKE_PROTOCOL_MODE must be legacy or modern',
+    );
+  });
+
   it('still requires a SimpleLogin API key when stdio is selected', () => {
     expect(() => parseCliConfig(['--transport', 'stdio'], {})).toThrow(
       'SL_API_KEY is required for the live SimpleLogin smoke test',
     );
+  });
+
+  it('rejects an unsupported read-only flag before recovery setup or client creation', async () => {
+    const client = makeSuccessfulClient();
+    let clientFactoryCalls = 0;
+    const stdout: string[] = [];
+    const stderr: string[] = [];
+    const exitCode = await runSmokeCli({
+      argv: ['--transport', 'stdio', '--read-only', 'true'],
+      env: { SL_API_KEY: 'synthetic-key' },
+      clientFactory: () => {
+        clientFactoryCalls++;
+        return Promise.resolve(client);
+      },
+      signalHandlerInstaller: () => () => undefined,
+      writeStdout: (output) => stdout.push(output),
+      writeStderr: (output) => stderr.push(output),
+    });
+
+    expect(exitCode).toBe(1);
+    expect(clientFactoryCalls).toBe(0);
+    expect(client.calls).toEqual([]);
+    expect(stdout).toEqual([]);
+    expect(stderr.join('')).not.toContain('synthetic-key');
   });
 });
