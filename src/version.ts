@@ -14,5 +14,5 @@ const manifest = JSON.parse(
   readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
 ) as PackageManifest;
 
-/** The current package version (e.g. "1.1.0"). */
+/** The current package version (e.g. "1.2.0"). */
 export const VERSION: string = manifest.version;

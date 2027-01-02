@@ -2,12 +2,29 @@
 
 ## Unreleased
 
-- Support legacy 2025-11-25 and modern 2026-07-28 MCP protocol revisions with TypeScript MCP SDK v2. ([Client compatibility](https://simplelogin-mcp.com/getting-started/compatibility/) · [#198](https://github.com/enthouan/simplelogin-mcp/pull/198))
-- Validate HTTP Host independently from browser Origin and document reverse-proxy host allowlists. ([Direct Node.js — Streamable HTTP](https://simplelogin-mcp.com/getting-started/http/) · [#198](https://github.com/enthouan/simplelogin-mcp/pull/198))
-- Propagate request cancellation to SimpleLogin and report uncertain mutation outcomes safely. ([Security & Data](https://simplelogin-mcp.com/guides/security/) · [#198](https://github.com/enthouan/simplelogin-mcp/pull/198))
-- Return schema-validated structured results for all 27 tools while keeping their pretty-printed JSON text. ([Tool catalog](https://simplelogin-mcp.com/reference/tools/) · [#199](https://github.com/enthouan/simplelogin-mcp/pull/199))
-- Exercise explicit legacy and modern protocol modes over stdio and authenticated HTTP with a read-only compatibility smoke path. ([Client compatibility](https://simplelogin-mcp.com/getting-started/compatibility/) · [#200](https://github.com/enthouan/simplelogin-mcp/pull/200))
+## v1.2.0
+
+**Upgrade note.** Before upgrading HTTP deployments, add each hostname or IP that clients or reverse proxies send in `Host` to `MCP_ALLOWED_HOSTS` unless it is a loopback address or the configured bind host. Use bare names or IPs without schemes or ports. For example, a Compose client using `http://simplelogin-mcp:3000/mcp` needs `MCP_ALLOWED_HOSTS=simplelogin-mcp`. A wildcard bind such as `0.0.0.0` does not allow arbitrary hosts. Keep bearer authentication and browser Origin settings separate. [HTTP access and exposure](https://simplelogin-mcp.com/reference/configuration/#http-access-and-exposure)
+
+### Added
+
+- Support the legacy 2025-11-25 and modern 2026-07-28 MCP protocol revisions over stdio and Streamable HTTP with TypeScript MCP SDK v2. ([Client compatibility](https://simplelogin-mcp.com/getting-started/compatibility/) · [#198](https://github.com/enthouan/simplelogin-mcp/pull/198))
+- Keep `tools/list` discovery private to each server instance and give modern clients a zero-second cache lifetime. ([Client compatibility](https://simplelogin-mcp.com/getting-started/compatibility/) · [#198](https://github.com/enthouan/simplelogin-mcp/pull/198))
+- Return schema-validated structured results for all 27 tools alongside their pretty-printed JSON text. ([Tool catalog](https://simplelogin-mcp.com/reference/tools/) · [#199](https://github.com/enthouan/simplelogin-mcp/pull/199))
+- Add `pnpm smoke:compatibility` to verify legacy and modern protocol negotiation over stdio and authenticated HTTP, with `account_get_stats` as its only upstream read. ([Client compatibility](https://simplelogin-mcp.com/getting-started/compatibility/) · [#200](https://github.com/enthouan/simplelogin-mcp/pull/200))
+
+### Changed
+
+- Propagate MCP request cancellation through SimpleLogin requests and response reads, and report when an interrupted mutation may have completed upstream. ([Security & Data](https://simplelogin-mcp.com/guides/security/) · [#198](https://github.com/enthouan/simplelogin-mcp/pull/198))
+- Update Hono to 4.13.28 and its Node.js adapter to 2.2.0. ([#196](https://github.com/enthouan/simplelogin-mcp/pull/196))
+- Update development and website tooling, including Astro 7.5.6. ([#197](https://github.com/enthouan/simplelogin-mcp/pull/197))
+- Update the SVG selector dependencies used to build the website. ([#194](https://github.com/enthouan/simplelogin-mcp/pull/194))
+
+### Security
+
+- Validate HTTP Host independently from browser Origin and allow explicit hostnames or IPs through `MCP_ALLOWED_HOSTS`. ([HTTP access and exposure](https://simplelogin-mcp.com/reference/configuration/#http-access-and-exposure) · [#198](https://github.com/enthouan/simplelogin-mcp/pull/198))
 - Redact configured MCP bearer values when upstream API responses repeat them in errors or validated results. ([Security & Data](https://simplelogin-mcp.com/guides/security/) · [#200](https://github.com/enthouan/simplelogin-mcp/pull/200))
+- Reject HTTP redirects in the smoke clients before forwarding credentials. ([Direct Node.js — Streamable HTTP](https://simplelogin-mcp.com/getting-started/http/#verify-through-mcp) · [#200](https://github.com/enthouan/simplelogin-mcp/pull/200))
 
 ## v1.1.0
 
