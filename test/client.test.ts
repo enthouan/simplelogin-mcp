@@ -58,6 +58,10 @@ function textResponse(text: string, status: number, statusText?: string): Respon
   });
 }
 
+function deeplyNestedArrayJson(depth = 12_000): string {
+  return `${'['.repeat(depth)}0${']'.repeat(depth)}`;
+}
+
 /**
  * Build a client wired to a recording stub fetcher. `respond` may be a fixed
  * Response or a function of the recorded call.
@@ -1360,6 +1364,30 @@ describe('response validation', () => {
   it('propagates a ZodError when the payload is malformed', async () => {
     const { client } = stubClient(jsonResponse({ email: 'a@b.io' }));
     await expect(client.getUserInfo()).rejects.toBeInstanceOf(z.ZodError);
+  });
+
+  it('does not traverse the discarded response body for a successful alias update', async () => {
+    const responseBody = `{"ignored":${deeplyNestedArrayJson()}}`;
+    const { client, calls } = stubClient(
+      new Response(responseBody, { headers: { 'Content-Type': 'application/json' } }),
+    );
+
+    await expect(client.updateAlias(7, { note: 'updated' })).resolves.toEqual({ ok: true });
+    expect(calls).toHaveLength(1);
+  });
+
+  it('strips a deeply nested unknown field before redacting the public user-info value', async () => {
+    const responseBody = `{"name":null,"email":"a@b.io","is_premium":false,"in_trial":false,"unknown_private":${deeplyNestedArrayJson()}}`;
+    const { client } = stubClient(
+      new Response(responseBody, { headers: { 'Content-Type': 'application/json' } }),
+    );
+
+    await expect(client.getUserInfo()).resolves.toEqual({
+      name: null,
+      email: 'a@b.io',
+      is_premium: false,
+      in_trial: false,
+    });
   });
 
   it('redacts exact keys and header sentinels from validated nested public values', async () => {
