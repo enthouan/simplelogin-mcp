@@ -29,7 +29,7 @@ export function registerCustomDomainTools(server: ToolRegistrar, client: SimpleL
         'use alias_domains_list.',
       annotations: toolAnnotations('custom_domain_list'),
     },
-    () => runTool(() => client.listCustomDomains()),
+    (ctx) => runTool(() => client.listCustomDomains(ctx.mcpReq.signal)),
   );
 
   server.registerTool(
@@ -45,7 +45,7 @@ export function registerCustomDomainTools(server: ToolRegistrar, client: SimpleL
         'provided fields change, a call that changes nothing is rejected without contacting ' +
         'SimpleLogin, and the updated domain is returned. Disabling catch_all or replacing ' +
         'mailbox_ids can stop future delivery for affected domain addresses.',
-      inputSchema: {
+      inputSchema: z.object({
         custom_domain_id: z.number().int().describe('Numeric id of the custom domain to update.'),
         catch_all: z
           .boolean()
@@ -68,17 +68,21 @@ export function registerCustomDomainTools(server: ToolRegistrar, client: SimpleL
           .max(20)
           .optional()
           .describe("Replace the full set of mailboxes that receive the domain's mail, by id."),
-      },
+      }),
       annotations: toolAnnotations('custom_domain_update'),
     },
-    (args) =>
+    (args, ctx) =>
       runTool(() =>
-        client.updateCustomDomain(args.custom_domain_id, {
-          catchAll: args.catch_all,
-          randomPrefixGeneration: args.random_prefix_generation,
-          name: args.name,
-          mailboxIds: args.mailbox_ids,
-        }),
+        client.updateCustomDomain(
+          args.custom_domain_id,
+          {
+            catchAll: args.catch_all,
+            randomPrefixGeneration: args.random_prefix_generation,
+            name: args.name,
+            mailboxIds: args.mailbox_ids,
+          },
+          ctx.mcpReq.signal,
+        ),
       ),
   );
 
@@ -94,7 +98,7 @@ export function registerCustomDomainTools(server: ToolRegistrar, client: SimpleL
         'this endpoint without server-side pagination, so the MCP result is locally paged with ' +
         'page_id (starts at 0) and limit (defaults to ' +
         `${CUSTOM_DOMAIN_TRASH_DEFAULT_LIMIT}, max ${CUSTOM_DOMAIN_TRASH_MAX_LIMIT}).`,
-      inputSchema: {
+      inputSchema: z.object({
         custom_domain_id: z
           .number()
           .int()
@@ -114,14 +118,14 @@ export function registerCustomDomainTools(server: ToolRegistrar, client: SimpleL
           .describe(
             `Maximum deleted aliases to return; defaults to ${CUSTOM_DOMAIN_TRASH_DEFAULT_LIMIT}.`,
           ),
-      },
+      }),
       annotations: toolAnnotations('custom_domain_trash_list'),
     },
-    (args) =>
+    (args, ctx) =>
       runTool(async () => {
         const pageId = args.page_id ?? 0;
         const limit = args.limit ?? CUSTOM_DOMAIN_TRASH_DEFAULT_LIMIT;
-        const trash = await client.getCustomDomainTrash(args.custom_domain_id);
+        const trash = await client.getCustomDomainTrash(args.custom_domain_id, ctx.mcpReq.signal);
         const offset = pageId * limit;
         const aliases = trash.aliases.slice(offset, offset + limit);
         return {

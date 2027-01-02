@@ -25,6 +25,11 @@ completes. [Docker Hub tags](https://hub.docker.com/r/enthouan/simplelogin-mcp/t
   [Operations](../../guides/operations/) for upgrade and rollback guidance.
 </Aside>
 
+The bundled container binds `0.0.0.0` inside the container. The MCP endpoint checks `Host` separately
+from browser `Origin`. Host values such as the published `localhost` address are accepted by default.
+For clients that connect by an internal Compose service name or reverse-proxy name, add that bare
+hostname to `MCP_ALLOWED_HOSTS`. Do not add ports or schemes. Forwarded Host headers are not trusted.
+
 ## Configure the two credentials
 
 <Steps>

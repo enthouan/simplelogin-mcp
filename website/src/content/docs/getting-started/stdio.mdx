@@ -44,6 +44,8 @@ communicates over its standard input and output streams. No network listener is 
 </Aside>
 
 The server writes diagnostics to stderr because stdout is reserved for MCP messages.
+Cancellation of a running tool request propagates to its SimpleLogin request. A cancelled or timed
+out mutation may have completed upstream, so inspect its state before retrying.
 
 ## Verify through MCP
 

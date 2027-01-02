@@ -85,6 +85,16 @@ others must be listed exactly in `MCP_ALLOWED_ORIGINS`.
 browser-facing proxy must still handle CORS response headers and preflight requests, and clients
 must still authenticate when `MCP_AUTH_TOKEN` is set.
 
+The endpoint separately validates `Host`. Loopback names and addresses and the concrete bind host
+work automatically. Add reverse-proxy or Compose service hostnames to `MCP_ALLOWED_HOSTS` as bare
+hostnames or IPs without ports or schemes. Host-header ports must be between 1 and 65535. Wildcard
+binds do not allow every Host value. The server does not trust forwarded Host headers, so configure
+the proxy to pass the expected host explicitly.
+
+Request cancellation reaches the active SimpleLogin request, including response-body reads and
+bounded pagination. A cancelled or timed out mutation may have completed upstream. Check its state
+before retrying because the server does not retry or roll back mutations automatically.
+
 ## Recommended deployment patterns
 
 - **Direct Node.js — Streamable HTTP:** keep `HOST=127.0.0.1`, or reach it through an SSH tunnel.

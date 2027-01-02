@@ -23,7 +23,7 @@ export function registerContactTools(server: ToolRegistrar, client: SimpleLoginC
         'with recipient addresses and block_forward states. ' +
         "Use a contact's id as contact_id in contact_set_blocked or contact_delete. To email " +
         'the contact from an owning mailbox, use reverse_alias_address or the formatted reverse_alias.',
-      inputSchema: {
+      inputSchema: z.object({
         alias_id: z.number().int().describe('Numeric id of the alias whose contacts to list.'),
         page_id: z
           .number()
@@ -31,12 +31,15 @@ export function registerContactTools(server: ToolRegistrar, client: SimpleLoginC
           .min(0)
           .optional()
           .describe('Zero-based page number; 20 contacts per page. Defaults to 0.'),
-      },
+      }),
       annotations: toolAnnotations('contact_list'),
     },
-    (args) =>
+    (args, ctx) =>
       runTool(() =>
-        client.listAliasContacts({ aliasId: args.alias_id, pageId: args.page_id ?? 0 }),
+        client.listAliasContacts(
+          { aliasId: args.alias_id, pageId: args.page_id ?? 0 },
+          ctx.mcpReq.signal,
+        ),
       ),
   );
 
@@ -52,7 +55,7 @@ export function registerContactTools(server: ToolRegistrar, client: SimpleLoginC
         'as the recipient. An existing contact can return only { existed: true }. Use ' +
         'contact_list to look up an existing address if needed. Creating reverse aliases may ' +
         'require a premium SimpleLogin plan.',
-      inputSchema: {
+      inputSchema: z.object({
         alias_id: z.number().int().describe('Numeric id of the alias to create the contact on.'),
         contact: z
           .string()
@@ -60,11 +63,13 @@ export function registerContactTools(server: ToolRegistrar, client: SimpleLoginC
           .describe(
             'Recipient address, optionally with a display name: "Name <addr@example.com>".',
           ),
-      },
+      }),
       annotations: toolAnnotations('contact_create'),
     },
-    (args) =>
-      runTool(() => client.createContact({ aliasId: args.alias_id, contact: args.contact })),
+    (args, ctx) =>
+      runTool(() =>
+        client.createContact({ aliasId: args.alias_id, contact: args.contact }, ctx.mcpReq.signal),
+      ),
   );
 
   server.registerTool(
@@ -76,16 +81,19 @@ export function registerContactTools(server: ToolRegistrar, client: SimpleLoginC
         'mail from that contact reaching the user, or blocked=false to allow it again. Requires ' +
         'the alias_id (the contact belongs to it) so the current state can be read first: setting ' +
         'the state it is already in is a no-op. Returns the resulting block_forward state.',
-      inputSchema: {
+      inputSchema: z.object({
         alias_id: z.number().int().describe('Numeric id of the alias the contact belongs to.'),
         contact_id: z.number().int().describe('Numeric id of the contact to block or unblock.'),
         blocked: z
           .boolean()
           .describe('Desired state: true to block forwarding from the contact, false to allow it.'),
-      },
+      }),
       annotations: toolAnnotations('contact_set_blocked'),
     },
-    (args) => runTool(() => client.setContactBlocked(args.alias_id, args.contact_id, args.blocked)),
+    (args, ctx) =>
+      runTool(() =>
+        client.setContactBlocked(args.alias_id, args.contact_id, args.blocked, ctx.mcpReq.signal),
+      ),
   );
 
   server.registerTool(
@@ -97,14 +105,14 @@ export function registerContactTools(server: ToolRegistrar, client: SimpleLoginC
         'the reverse-alias address stops working and the correspondence history for that contact ' +
         'is removed. To merely stop receiving mail from the contact, prefer contact_set_blocked ' +
         'with blocked=true instead. Requires confirm=true as an explicit acknowledgement.',
-      inputSchema: {
+      inputSchema: z.object({
         contact_id: z.number().int().describe('Numeric id of the contact to delete.'),
         confirm: z
           .literal(true)
           .describe('Must be set to true to confirm this permanent, irreversible deletion.'),
-      },
+      }),
       annotations: toolAnnotations('contact_delete'),
     },
-    (args) => runTool(() => client.deleteContact(args.contact_id)),
+    (args, ctx) => runTool(() => client.deleteContact(args.contact_id, ctx.mcpReq.signal)),
   );
 }

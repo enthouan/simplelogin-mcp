@@ -1,7 +1,7 @@
 /** Exercise the real entry point with isolated child environments and a local SimpleLogin fixture. */
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { createServer, type Server } from 'node:http';
+import { createServer, request as httpRequest, type Server } from 'node:http';
 import { createInterface } from 'node:readline';
 import { text } from 'node:stream/consumers';
 import {
@@ -9,13 +9,15 @@ import {
   InitializeResultSchema,
   JSONRPCMessageSchema,
   JSONRPCResultResponseSchema,
-  LATEST_PROTOCOL_VERSION,
   ListToolsResultSchema,
+} from '@modelcontextprotocol/core';
+import {
+  LATEST_PROTOCOL_VERSION,
   type CallToolRequest,
   type JSONRPCNotification,
   type JSONRPCRequest,
   type Tool,
-} from '@modelcontextprotocol/sdk/types.js';
+} from '@modelcontextprotocol/server';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConfigurationError } from '../src/config.js';
 import { TOOL_NAMES } from '../src/tools/catalog.js';
@@ -553,15 +555,156 @@ it('rejects invalid TRANSPORT before choosing a transport', async () => {
   );
 }, 15000);
 
+it('keeps malformed modern envelopes and HTTP metadata on the modern validation path', async () => {
+  await withServer(environment('http', apiUrl, enabled), async (_exchange, _ready, url) => {
+    if (!url) throw new Error('Expected an HTTP endpoint');
+    const modernVersion = '2026-07-28';
+    let id = 40;
+    const modernBody = (
+      method = 'tools/list',
+      params: Record<string, unknown> = {},
+      version: unknown = modernVersion,
+    ) => ({
+      jsonrpc: '2.0',
+      id: id++,
+      method,
+      params: {
+        ...params,
+        _meta: {
+          'io.modelcontextprotocol/protocolVersion': version,
+          'io.modelcontextprotocol/clientInfo': { name: 'raw-wire-test', version: '1.0.0' },
+          'io.modelcontextprotocol/clientCapabilities': {},
+        },
+      },
+    });
+    const send = async (
+      body: unknown,
+      extraHeaders: Record<string, string> = {},
+      removeHeaders: string[] = [],
+    ): Promise<{ status: number; body: unknown; contentType: string | null }> => {
+      const headers = new Headers({
+        Authorization: `Bearer ${authToken}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        'Mcp-Protocol-Version': modernVersion,
+        'Mcp-Method': 'tools/list',
+        ...extraHeaders,
+      });
+      for (const name of removeHeaders) headers.delete(name);
+      const response = await fetch(url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+      });
+      return {
+        status: response.status,
+        body: await response.json(),
+        contentType: response.headers.get('content-type'),
+      };
+    };
+    const checkError = async (
+      body: unknown,
+      headers: Record<string, string>,
+      code: number,
+      removeHeaders: string[] = [],
+    ) => {
+      const response = await send(body, headers, removeHeaders);
+      expect(response.status).toBe(400);
+      expect(response.contentType).toContain('application/json');
+      expect(response.body).toMatchObject({
+        jsonrpc: '2.0',
+        error: { code },
+      });
+    };
+
+    const valid = await send(modernBody());
+    expect(valid.status).toBe(200);
+    expect(valid.contentType).toContain('application/json');
+    const validBody = valid.body as {
+      jsonrpc?: string;
+      id?: number;
+      result?: {
+        resultType?: string;
+        ttlMs?: number;
+        cacheScope?: string;
+        _meta?: Record<string, unknown>;
+        tools?: { name: string }[];
+      };
+    };
+    expect(validBody).toMatchObject({
+      jsonrpc: '2.0',
+      id: 40,
+      result: {
+        resultType: 'complete',
+        ttlMs: 0,
+        cacheScope: 'private',
+        _meta: {
+          'io.modelcontextprotocol/serverInfo': {
+            name: 'simplelogin-mcp',
+            version: VERSION,
+          },
+        },
+      },
+    });
+    expect(validBody.result?.tools?.map((tool) => tool.name)).toEqual(inspection);
+
+    await checkError(modernBody(), { 'Mcp-Method': 'tools/call' }, -32020);
+    await checkError(modernBody(), {}, -32020, ['Mcp-Protocol-Version']);
+    await checkError(modernBody(), { 'Mcp-Protocol-Version': '2025-11-25' }, -32020);
+    await checkError(
+      modernBody('tools/list', {}, '2030-01-01'),
+      { 'Mcp-Protocol-Version': '2030-01-01' },
+      -32022,
+    );
+    await checkError(
+      modernBody('tools/call', { name: 'alias_list', arguments: {} }),
+      { 'Mcp-Method': 'tools/call', 'Mcp-Name': 'different-name' },
+      -32020,
+    );
+    await checkError(
+      {
+        jsonrpc: '2.0',
+        id: id++,
+        method: 'tools/list',
+        params: { _meta: { 'io.modelcontextprotocol/protocolVersion': 20260728 } },
+      },
+      { 'Mcp-Method': 'tools/list' },
+      -32602,
+    );
+    await checkError(
+      { jsonrpc: '2.0', id: id++, method: 'tools/list', params: {} },
+      { 'Mcp-Method': 'tools/list' },
+      -32602,
+    );
+    expect(requests).toEqual([]);
+  });
+}, 15000);
+
 it('keeps bearer and Origin checks on the restricted HTTP endpoint', async () => {
   await withServer(
-    environment('http', 'http://127.0.0.1:9', enabled),
+    environment('http', apiUrl, { SIMPLELOGIN_ENABLED_TOOLS: 'account_get_stats' }),
     async (_exchange, _ready, url) => {
       if (!url) throw new Error('Expected an HTTP endpoint');
+      const modernCall = {
+        jsonrpc: '2.0',
+        id: 90,
+        method: 'tools/call',
+        params: {
+          name: 'account_get_stats',
+          arguments: {},
+          _meta: {
+            'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+            'io.modelcontextprotocol/clientInfo': { name: 'security-test', version: '1.0.0' },
+            'io.modelcontextprotocol/clientCapabilities': {},
+          },
+        },
+      };
       for (const [headers, status] of [
         [{}, 401],
         [{ Authorization: 'Bearer wrong' }, 401],
         [{ Authorization: `Bearer ${authToken}`, Origin: 'https://untrusted.example' }, 403],
+        [{ Authorization: `Bearer ${authToken}`, Origin: 'http://localhost/' }, 403],
+        [{ Authorization: `Bearer ${authToken}`, Origin: 'http://user@localhost' }, 403],
       ] as const) {
         const response = await fetch(url, {
           method: 'POST',
@@ -569,11 +712,60 @@ it('keeps bearer and Origin checks on the restricted HTTP endpoint', async () =>
             ...headers,
             'Content-Type': 'application/json',
             Accept: 'application/json, text/event-stream',
+            'Mcp-Protocol-Version': '2026-07-28',
+            'Mcp-Method': 'tools/call',
+            'Mcp-Name': 'account_get_stats',
           },
-          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+          body: JSON.stringify(modernCall),
         });
         expect(response.status).toBe(status);
       }
+      const hostResponse = await new Promise<number>((resolve, reject) => {
+        const request = httpRequest(
+          url,
+          {
+            method: 'POST',
+            headers: {
+              host: 'untrusted.example',
+              authorization: `Bearer ${authToken}`,
+              'content-type': 'application/json',
+              accept: 'application/json',
+              'mcp-protocol-version': '2026-07-28',
+              'mcp-method': 'tools/call',
+              'mcp-name': 'account_get_stats',
+            },
+          },
+          (response) => {
+            response.resume();
+            response.once('end', () => resolve(response.statusCode ?? 0));
+          },
+        );
+        request.once('error', reject);
+        request.end(JSON.stringify(modernCall));
+      });
+      expect(hostResponse).toBe(403);
+      expect(requests).toEqual([]);
+
+      const allowed = await fetch(url, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${authToken}`,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'Mcp-Protocol-Version': '2026-07-28',
+          'Mcp-Method': 'tools/call',
+          'Mcp-Name': 'account_get_stats',
+        },
+        body: JSON.stringify(modernCall),
+      });
+      expect(allowed.status).toBe(200);
+      const allowedJson: unknown = await allowed.json();
+      const allowedBody = allowedJson as {
+        result?: { content?: { type?: string; text?: string }[] };
+      };
+      expect(allowedBody.result?.content?.[0]?.type).toBe('text');
+      expect(allowedBody.result?.content?.[0]?.text).toContain('nb_alias');
+      expect(requests).toEqual(['GET /api/stats']);
     },
   );
 }, 15000);

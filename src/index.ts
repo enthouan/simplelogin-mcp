@@ -6,29 +6,42 @@
  * (self-hosted). Wires SIGTERM/SIGINT for clean shutdown of whichever is running.
  */
 import { timingSafeEqual } from 'node:crypto';
-import { serve, type HttpBindings } from '@hono/node-server';
-import { RESPONSE_ALREADY_SENT } from '@hono/node-server/utils/response';
+import { serve } from '@hono/node-server';
 import { Hono } from 'hono';
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import {
+  createMcpHandler,
+  DEFAULT_MAX_REQUEST_BODY_SIZE,
+  isJsonContentType,
+  isLegacyRequest,
+  PARSE_ERROR,
+  readRequestBody,
+  WebStandardStreamableHTTPServerTransport,
+} from '@modelcontextprotocol/server';
+import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { ConfigurationError, loadConfig, type AppConfig } from './config.js';
 import { SimpleLoginClient } from './client/simplelogin.js';
 import { buildServer, SERVER_INFO } from './server.js';
 import { logger } from './logger.js';
-import { isAllowedOrigin, isLoopbackHost } from './security.js';
+import { isAllowedHost, isAllowedOrigin, isLoopbackHost } from './security.js';
 
-async function main(): Promise<void> {
-  const config = loadConfig();
-  const client = new SimpleLoginClient({
-    apiUrl: config.apiUrl,
-    apiKey: config.apiKey,
-    timeoutMs: config.requestTimeoutMs,
-  });
+const SDK_LOGGER = {};
 
-  if (config.transport === 'stdio') {
-    await startStdio(config, client);
-  } else {
-    startHttp(config, client);
+function main(): void {
+  try {
+    const config = loadConfig();
+    const client = new SimpleLoginClient({
+      apiUrl: config.apiUrl,
+      apiKey: config.apiKey,
+      timeoutMs: config.requestTimeoutMs,
+    });
+
+    if (config.transport === 'stdio') {
+      startStdio(config, client);
+    } else {
+      startHttp(config, client);
+    }
+  } catch (error) {
+    handleStartupError(error);
   }
 }
 
@@ -44,14 +57,15 @@ function logReady(config: AppConfig): void {
 }
 
 /** Local transport for Claude Desktop / Claude Code: one server over stdio. */
-async function startStdio(config: AppConfig, client: SimpleLoginClient): Promise<void> {
-  const server = buildServer(client, config.selectedTools);
-  await server.connect(new StdioServerTransport());
+function startStdio(config: AppConfig, client: SimpleLoginClient): void {
+  const handle = serveStdio(() => buildServer(client, config.selectedTools), {
+    onerror: () => logger.error('MCP stdio transport failed'),
+  });
   logReady(config);
 
   const shutdown = (signal: string): void => {
     logger.info('received shutdown signal', { signal, transport: 'stdio' });
-    void server.close().finally(() => process.exit(0));
+    void handle.close().finally(() => process.exit(0));
   };
   process.on('SIGTERM', () => shutdown('SIGTERM'));
   process.on('SIGINT', () => shutdown('SIGINT'));
@@ -59,18 +73,32 @@ async function startStdio(config: AppConfig, client: SimpleLoginClient): Promise
 
 /** Stateless Streamable HTTP transport: a fresh server+transport per POST /mcp. */
 function startHttp(config: AppConfig, client: SimpleLoginClient): void {
-  const app = new Hono<{ Bindings: HttpBindings }>();
+  const createServer = () => buildServer(client, config.selectedTools);
+  const modernHandler = createMcpHandler(createServer, {
+    legacy: 'reject',
+    responseMode: 'json',
+    maxRequestBodySize: DEFAULT_MAX_REQUEST_BODY_SIZE,
+    logger: SDK_LOGGER,
+    onerror: () => logger.warn('MCP request rejected by SDK'),
+  });
+  const activeLegacyRequests = new Set<() => void>();
+  const app = new Hono();
 
   app.get('/health', (c) => c.json({ status: 'ok', version: SERVER_INFO.version }));
 
   app.get('/mcp', (c) => c.text('Method Not Allowed', 405, { Allow: 'POST' }));
 
   app.post('/mcp', async (c) => {
+    const request = c.req.raw;
+    if (!isAllowedHost(c.req.header('host'), config.host, config.allowedHosts)) {
+      return c.json({ error: 'Forbidden host' }, 403);
+    }
+
     // Reject cross-origin browser requests (DNS-rebinding / CSRF defense). Non-browser
     // MCP clients send no Origin header and are unaffected; only a present, disallowed
     // Origin is blocked.
     const origin = c.req.header('origin');
-    if (origin && !isAllowedOrigin(origin, config.allowedOrigins)) {
+    if (origin !== undefined && !isAllowedOrigin(origin, config.allowedOrigins)) {
       return c.json({ error: 'Forbidden origin' }, 403);
     }
 
@@ -78,21 +106,38 @@ function startHttp(config: AppConfig, client: SimpleLoginClient): void {
       return c.json({ error: 'Unauthorized' }, 401);
     }
 
-    const body = await c.req.json<unknown>().catch(() => undefined);
-    const server = buildServer(client, config.selectedTools);
-    const transport = new StreamableHTTPServerTransport({
-      sessionIdGenerator: undefined,
-      enableJsonResponse: true,
-    });
+    if (!isJsonContentType(request.headers.get('content-type'))) {
+      return c.json({ error: 'Unsupported media type' }, 415);
+    }
 
-    c.env.outgoing.on('close', () => {
-      void transport.close();
-      void server.close();
-    });
+    let parsedBody: unknown;
+    try {
+      const body = await readRequestBody(request, DEFAULT_MAX_REQUEST_BODY_SIZE);
+      if (body.tooLarge) return c.json({ error: 'Request body too large' }, 413);
+      parsedBody = JSON.parse(body.text) as unknown;
+    } catch {
+      return c.json(
+        { jsonrpc: '2.0', id: null, error: { code: PARSE_ERROR, message: 'Parse error' } },
+        400,
+      );
+    }
 
-    await server.connect(transport);
-    await transport.handleRequest(c.env.incoming, c.env.outgoing, body);
-    return RESPONSE_ALREADY_SENT;
+    let isLegacy: boolean;
+    try {
+      isLegacy = await isLegacyRequest(request, parsedBody, {
+        maxRequestBodySize: DEFAULT_MAX_REQUEST_BODY_SIZE,
+      });
+    } catch {
+      if (request.signal.aborted) return new Response(null, { status: 204 });
+      return c.json({ error: 'Invalid MCP request' }, 400);
+    }
+
+    if (isLegacy) {
+      // The SDK's default stateless legacy fallback uses SSE, so serve 2025-era JSON through its JSON-enabled transport.
+      return handleLegacyRequest(request, createServer, activeLegacyRequests, parsedBody);
+    }
+
+    return modernHandler.fetch(request, { parsedBody });
   });
 
   const httpServer = serve({ fetch: app.fetch, port: config.port, hostname: config.host }, () => {
@@ -111,10 +156,54 @@ function startHttp(config: AppConfig, client: SimpleLoginClient): void {
 
   const shutdown = (signal: string): void => {
     logger.info('received shutdown signal', { signal, transport: 'http' });
-    httpServer.close(() => process.exit(0));
+    for (const cancel of activeLegacyRequests) cancel();
+    void modernHandler.close().finally(() => httpServer.close(() => process.exit(0)));
   };
   process.on('SIGTERM', () => shutdown('SIGTERM'));
   process.on('SIGINT', () => shutdown('SIGINT'));
+}
+
+async function handleLegacyRequest(
+  request: Request,
+  createServer: () => ReturnType<typeof buildServer>,
+  activeRequests: Set<() => void>,
+  parsedBody: unknown,
+): Promise<Response> {
+  const server = createServer();
+  const transport = new WebStandardStreamableHTTPServerTransport({
+    sessionIdGenerator: undefined,
+    enableJsonResponse: true,
+  });
+  let resolveDisconnected!: (value: null) => void;
+  const disconnected = new Promise<null>((resolve) => {
+    resolveDisconnected = resolve;
+  });
+  const cancel = () => resolveDisconnected(null);
+  const onAbort = () => cancel();
+  activeRequests.add(cancel);
+  if (request.signal.aborted) cancel();
+  else request.signal.addEventListener('abort', onAbort, { once: true });
+
+  try {
+    if (request.signal.aborted) return new Response(null, { status: 204 });
+    await server.connect(transport);
+    if (request.signal.aborted) return new Response(null, { status: 204 });
+    // JSON-mode handleRequest can stay pending after a disconnect, so race it to release the Hono handler.
+    const response = await Promise.race([
+      transport.handleRequest(request, { parsedBody }),
+      disconnected,
+    ]);
+    return response ?? new Response(null, { status: 204 });
+  } catch {
+    if (request.signal.aborted) return new Response(null, { status: 204 });
+    logger.error('MCP legacy transport failed');
+    return new Response('Internal Server Error', { status: 500 });
+  } finally {
+    request.signal.removeEventListener('abort', onAbort);
+    activeRequests.delete(cancel);
+    await transport.close().catch(() => undefined);
+    await server.close().catch(() => undefined);
+  }
 }
 
 /** Constant-time check of an `Authorization: Bearer <token>` header. */
@@ -126,7 +215,7 @@ function isAuthorized(header: string | undefined, expectedToken: string): boolea
   return provided.length === expected.length && timingSafeEqual(provided, expected);
 }
 
-main().catch((error: unknown) => {
+function handleStartupError(error: unknown): void {
   if (error instanceof ConfigurationError) {
     logger.event('error', 'configuration_error', { issues: error.issues });
     // No transport has started. Let Node drain even a large diagnostic to stderr.
@@ -135,4 +224,6 @@ main().catch((error: unknown) => {
   }
   logger.error(error instanceof Error ? error.message : String(error));
   process.exit(1);
-});
+}
+
+main();

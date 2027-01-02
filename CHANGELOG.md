@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Support legacy 2025-11-25 and modern 2026-07-28 MCP protocol revisions with TypeScript MCP SDK v2. ([Client compatibility](https://simplelogin-mcp.com/getting-started/compatibility/) · [#198](https://github.com/enthouan/simplelogin-mcp/pull/198))
+- Validate HTTP Host independently from browser Origin and document reverse-proxy host allowlists. ([Direct Node.js — Streamable HTTP](https://simplelogin-mcp.com/getting-started/http/) · [#198](https://github.com/enthouan/simplelogin-mcp/pull/198))
+- Propagate request cancellation to SimpleLogin and report uncertain mutation outcomes safely. ([Security & Data](https://simplelogin-mcp.com/guides/security/) · [#198](https://github.com/enthouan/simplelogin-mcp/pull/198))
+
 ## v1.1.0
 
 **Upgrade note.** If another container reaches SimpleLogin MCP over the old default Compose

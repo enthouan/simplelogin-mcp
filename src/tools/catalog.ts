@@ -4,7 +4,7 @@
  * uses the annotation profiles from here, and tests use the same catalog to
  * catch drift between registered tools and public docs.
  */
-import type { ZodType } from 'zod';
+import { z, type ZodObject, type ZodRawShape } from 'zod';
 
 export const LIST_PAGE_SIZE = 20;
 export const CUSTOM_DOMAIN_TRASH_DEFAULT_LIMIT = 100;
@@ -35,7 +35,7 @@ export interface ToolInputArgument {
 export interface RegisteredToolMetadata {
   description: string;
   annotations: ToolAnnotations;
-  inputSchema: Readonly<Record<string, ZodType>>;
+  inputSchema: ZodObject<ZodRawShape>;
   inputs: readonly ToolInputArgument[];
 }
 
@@ -334,7 +334,7 @@ export async function loadRegisteredToolMetadata(): Promise<
       options: {
         description?: string;
         annotations?: ToolAnnotations;
-        inputSchema?: Record<string, ZodType>;
+        inputSchema?: ZodObject<ZodRawShape>;
       },
     ): void {
       if (metadataByName.has(name)) throw new Error(`Duplicate registered tool: ${name}`);
@@ -344,8 +344,9 @@ export async function loadRegisteredToolMetadata(): Promise<
 
       if (!options.annotations) throw new Error(`Missing registered tool annotations: ${name}`);
 
-      const inputSchema = options.inputSchema ?? {};
-      const inputs = Object.entries(inputSchema).map(([inputName, schema]) => {
+      const inputSchema = options.inputSchema ?? z.object({});
+      const inputs = Object.entries(inputSchema.shape).map(([inputName, rawSchema]) => {
+        const schema = rawSchema as z.ZodType;
         const description = schema.description?.trim();
         if (!description) throw new Error(`Missing input description: ${name}.${inputName}`);
 
@@ -439,14 +440,19 @@ interface DockerMcpToolArgument {
 
 export async function renderDockerMcpToolsJson(): Promise<string> {
   const { registerAllTools } = await import('./index.js');
-  const { z } = await import('zod');
   const argumentsByName = new Map<string, DockerMcpToolArgument[]>();
   const server = {
-    registerTool(name: string, options: { inputSchema?: Record<string, ZodType> }): void {
-      const schema = z.toJSONSchema(z.object(options.inputSchema ?? {}), {
+    registerTool(name: string, options: { inputSchema?: ZodObject<ZodRawShape> }): void {
+      const schema = z.toJSONSchema(options.inputSchema ?? z.object({}), {
         target: 'draft-7',
         io: 'input',
-      });
+      }) as {
+        required?: string[];
+        properties?: Record<
+          string,
+          { type?: string | string[]; description?: string; items?: unknown } | boolean
+        >;
+      };
       const required = schema.required ?? [];
       const args = Object.entries(schema.properties ?? {}).map(([inputName, property]) => {
         if (typeof property !== 'object') {
@@ -462,7 +468,13 @@ export async function renderDockerMcpToolsJson(): Promise<string> {
         let items: { type: string } | undefined;
         if (type === 'array') {
           const item = property.items;
-          if (typeof item !== 'object' || Array.isArray(item) || typeof item.type !== 'string') {
+          if (
+            typeof item !== 'object' ||
+            item === null ||
+            Array.isArray(item) ||
+            !('type' in item) ||
+            typeof item.type !== 'string'
+          ) {
             throw new Error(`Unsupported Docker array items: ${name}.${inputName}`);
           }
           items = { type: item.type };

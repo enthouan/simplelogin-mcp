@@ -76,7 +76,7 @@ export const TOOL_CATALOG_WITH_INPUTS = TOOL_CATALOG.map((tool) => {
     repeat: annotations.idempotentHint ? undefined : repeatEffect(tool.name),
     inputs: inputs.map((input) => ({
       ...input,
-      details: describeInput(inputSchema[input.name]!),
+      details: describeInput(inputSchema.shape[input.name] as ZodType),
     })),
   };
 });

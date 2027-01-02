@@ -22,6 +22,19 @@ client with header support. Keep authentication enabled on a network listener.
 
 ## Transport requirements
 
+### Protocol revisions
+
+The TypeScript MCP SDK package version and the MCP protocol revision are separate version numbers.
+SDK v2 supports both the 2025-era protocol (`2025-11-25`) and the modern `2026-07-28` protocol. The
+server negotiates the modern revision when the client supports it and retains the legacy initialize
+handshake for older clients. HTTP is stateless and returns JSON for request responses in both eras.
+Tool discovery is private to each server instance and advertises a zero-second cache lifetime, so a
+filtered deployment does not advertise a different instance’s selection through shared caches.
+
+Cancellation propagates from an MCP request to its active SimpleLogin request, including response
+body reads and bounded pagination. A cancelled or timed out mutation may have reached SimpleLogin.
+Inspect its state before retrying.
+
 ### Local stdio clients
 
 A compatible stdio host must be able to:

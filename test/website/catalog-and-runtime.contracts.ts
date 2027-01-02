@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import { z } from 'zod';
 import { describeInput } from '../../website/src/data/catalog.js';
 import { TOOL_CATALOG, TOOL_NAMES, loadRegisteredToolMetadata } from '../../src/tools/catalog.js';
+import { loadConfig } from '../../src/config.js';
 import { CLIENT_SETUPS } from '../../website/src/data/clients.js';
 import { REPOSITORY_URL } from '../../website/src/data/repository.js';
 import {
@@ -111,14 +112,16 @@ export function registerCatalogAndRuntimeContracts(): void {
       expect(card).toContain(`data-destructive="${annotations.destructiveHint}"`);
 
       const fields = card.split('data-input-name="').slice(1);
-      expect(fields.map((field) => field.split('"')[0])).toEqual(Object.keys(inputSchema));
+      expect(fields.map((field) => field.split('"')[0])).toEqual(Object.keys(inputSchema.shape));
       if (inputs.length === 0) expect(card).toContain('This tool takes no input arguments.');
       for (const [i, input] of inputs.entries()) {
         const field = fields[i]!.split('</div>')[0]!;
         expect(field).toContain(`>${input.name}</code>`);
         expect(field).toContain(input.required ? '>Required field<' : '>Optional field<');
         expect(field).toContain(`>${input.description}</dd>`);
-        expect(field).toContain(`>${describeInput(inputSchema[input.name]!)}</dd>`);
+        expect(field).toContain(
+          `>${describeInput(inputSchema.shape[input.name] as import('zod').ZodType)}</dd>`,
+        );
       }
     }
   });
@@ -249,11 +252,10 @@ export function registerCatalogAndRuntimeContracts(): void {
   });
 
   it('keeps Docker, HTTP, and stdio examples aligned with repository contracts', async () => {
-    const [readme, compose, config, packageSource, installSource, dockerHtml, httpHtml, stdioHtml] =
+    const [readme, compose, packageSource, installSource, dockerHtml, httpHtml, stdioHtml] =
       await Promise.all([
         readRepoFile('README.md'),
         readRepoFile('docker-compose.yml'),
-        readRepoFile('src/config.ts'),
         readRepoFile('package.json'),
         readRepoFile('website/src/data/install.ts'),
         readOutputFile('getting-started/docker/index.html'),
@@ -305,8 +307,9 @@ export function registerCatalogAndRuntimeContracts(): void {
     expect(compose).toContain('- HOST=0.0.0.0');
     expect(compose).toContain('${SIMPLELOGIN_MCP_HOST_BIND_IP:-127.0.0.1}');
     expect(compose).toContain('MCP_AUTH_TOKEN');
-    expect(config).toContain("HOST: z.string().min(1).default('127.0.0.1')");
-    expect(config).toContain('PORT: z.coerce.number().int().min(1).max(65535).default(3000)');
+    const defaultConfig = loadConfig({ SL_API_KEY: 'synthetic-website-contract-key' });
+    expect(defaultConfig.host).toBe('127.0.0.1');
+    expect(defaultConfig.port).toBe(3000);
     expect(packageJson.scripts['build']).toBe('tsc -p tsconfig.build.json');
     expect(packageJson.scripts['start']).toBe('node dist/index.js');
   });

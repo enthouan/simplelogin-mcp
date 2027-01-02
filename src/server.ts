@@ -4,12 +4,7 @@
  * factory: callers own the transport and lifecycle. For stateless HTTP a fresh
  * server is built per request, so this stays cheap and side-effect free.
  */
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import {
-  CallToolRequestSchema,
-  ErrorCode,
-  type CallToolRequest,
-} from '@modelcontextprotocol/sdk/types.js';
+import { McpServer, ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server';
 import type { SimpleLoginClient } from './client/simplelogin.js';
 import { TOOL_NAMES } from './tools/catalog.js';
 import { registerAllTools } from './tools/index.js';
@@ -23,21 +18,20 @@ export function buildServer(
   client: SimpleLoginClient,
   selectedTools: ReadonlySet<string> = allTools,
 ): McpServer {
-  const server = new McpServer(SERVER_INFO);
-  // SDK v1 installs its tools/call handler on first registration and catches lookup
-  // failures inside it. Guard the validated request outside that catch so the SDK
-  // sends a protocol error and still handles argument validation and tool execution.
-  const setHandler = server.server.setRequestHandler.bind(server.server);
-  server.server.setRequestHandler = (schema, handler) => {
-    if (!Object.is(schema, CallToolRequestSchema)) return setHandler(schema, handler);
-    setHandler(schema, (request, extra) => {
-      if (!selectedTools.has((request as CallToolRequest).params.name)) {
-        throw Object.assign(new Error('Tool not found'), { code: ErrorCode.InvalidParams });
-      }
-      return handler(request, extra);
-    });
-  };
+  const server = new McpServer(SERVER_INFO, {
+    capabilities: { tools: {} },
+    cacheHints: { 'tools/list': { ttlMs: 0, cacheScope: 'private' } },
+  });
   registerAllTools(server, client, selectedTools);
-  server.server.setRequestHandler = setHandler;
+  server.server.use('tools/call', async (request, ctx, next) => {
+    const params = request.params;
+    if (params !== undefined && params !== null && typeof params === 'object') {
+      const name = (params as Record<string, unknown>)['name'];
+      if (typeof name === 'string' && (!allTools.has(name) || !selectedTools.has(name))) {
+        throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'Tool not found');
+      }
+    }
+    return next(request, ctx);
+  });
   return server;
 }

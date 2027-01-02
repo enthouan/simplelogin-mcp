@@ -892,6 +892,331 @@ describe('error mapping', () => {
   });
 });
 
+describe('request cancellation', () => {
+  it('rejects a pre-aborted request without contacting SimpleLogin or echoing its reason', async () => {
+    const { client, calls } = stubClient(jsonResponse(ALIAS));
+    const controller = new AbortController();
+    controller.abort('private-cancel-sentinel');
+
+    const error = (await client
+      .getAlias(1, controller.signal)
+      .catch((e: unknown) => e)) as SimpleLoginAPIError;
+    expect(error).toBeInstanceOf(SimpleLoginAPIError);
+    expect(error.message).toBe('Request cancelled before contacting SimpleLogin');
+    expect(calls).toHaveLength(0);
+    expect(error.message).not.toContain('private-cancel-sentinel');
+  });
+
+  it('cancels response-body reads and reports uncertain mutations without exposing abort reasons', async () => {
+    const response = jsonResponse({ deleted: true });
+    const controller = new AbortController();
+    let requestSignal: AbortSignal | null | undefined;
+    let startBodyRead!: () => void;
+    const bodyReadStarted = new Promise<void>((resolve) => (startBodyRead = resolve));
+    vi.spyOn(response, 'text').mockImplementation(
+      () =>
+        new Promise<string>((_resolve, reject) => {
+          startBodyRead();
+          requestSignal?.addEventListener(
+            'abort',
+            () => reject(new DOMException('caller supplied reason is private', 'AbortError')),
+            { once: true },
+          );
+        }),
+    );
+    const fetchImpl: FetchLike = (_input, init = {}) => {
+      requestSignal = init.signal;
+      return Promise.resolve(response);
+    };
+    const client = new SimpleLoginClient({
+      apiUrl: 'https://sl.example.com',
+      apiKey: 'secret-key',
+      timeoutMs: 1000,
+      fetch: fetchImpl,
+    });
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      const pending = client.deleteAlias(1, controller.signal);
+      await bodyReadStarted;
+      controller.abort('private-cancel-sentinel');
+      const error = (await pending.catch((e: unknown) => e)) as SimpleLoginAPIError;
+      expect(error).toBeInstanceOf(SimpleLoginAPIError);
+      expect(error.message).toContain('mutation may have completed on SimpleLogin');
+      expect(error.message).not.toContain('private-cancel-sentinel');
+      expect(stderr.mock.calls.map((call) => String(call[0])).join('')).not.toContain(
+        'private-cancel-sentinel',
+      );
+    } finally {
+      stderr.mockRestore();
+    }
+  });
+
+  it('combines caller cancellation with a real timeout signal and marks dispatched writes uncertain', async () => {
+    const caller = new AbortController();
+    const timeoutMs = 100;
+    let requestSignal: AbortSignal | null | undefined;
+    let calls = 0;
+    const fetchImpl: FetchLike = (_input, init = {}) => {
+      calls += 1;
+      requestSignal = init.signal;
+      return new Promise<Response>((_resolve, reject) => {
+        init.signal?.addEventListener(
+          'abort',
+          () => reject(new DOMException('private timeout reason', 'AbortError')),
+          { once: true },
+        );
+      });
+    };
+    const client = new SimpleLoginClient({
+      apiUrl: 'https://sl.example.com',
+      apiKey: 'secret-key',
+      timeoutMs,
+      fetch: fetchImpl,
+    });
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+
+    try {
+      const error = (await client
+        .deleteAlias(1, caller.signal)
+        .catch((e: unknown) => e)) as SimpleLoginAPIError;
+      expect(caller.signal.aborted).toBe(false);
+      expect(requestSignal).toBeDefined();
+      expect(requestSignal).not.toBe(caller.signal);
+      expect(error.message).toBe(
+        `Request timed out after ${timeoutMs}ms. The mutation may have completed on SimpleLogin. Check its state before retrying.`,
+      );
+      expect(error.message).not.toContain('private timeout reason');
+      expect(String(stderr.mock.calls[0]?.[0])).not.toContain('private timeout reason');
+      expect(calls).toBe(1);
+    } finally {
+      stderr.mockRestore();
+    }
+  });
+
+  it.each([
+    ['fetch AbortError', 'fetch-abort'],
+    ['fetch network error', 'fetch-network'],
+    ['response body interruption', 'body-network'],
+  ] as const)(
+    'reports uncertain mutation outcomes for a dispatched %s without retrying',
+    async (_label, kind) => {
+      let calls = 0;
+      const fetchImpl: FetchLike = () => {
+        calls += 1;
+        if (kind === 'fetch-abort') {
+          return Promise.reject(new DOMException('private abort reason', 'AbortError'));
+        }
+        if (kind === 'fetch-network') {
+          return Promise.reject(new TypeError('synthetic connection interrupted'));
+        }
+        const response = jsonResponse({ deleted: true });
+        vi.spyOn(response, 'text').mockRejectedValue(new TypeError('synthetic body interrupted'));
+        return Promise.resolve(response);
+      };
+      const client = new SimpleLoginClient({
+        apiUrl: 'https://sl.example.com',
+        apiKey: 'secret-key',
+        timeoutMs: 1000,
+        fetch: fetchImpl,
+      });
+      const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+
+      try {
+        const error = (await client.deleteAlias(1).catch((e: unknown) => e)) as SimpleLoginAPIError;
+        expect(error).toBeInstanceOf(SimpleLoginAPIError);
+        expect(error.message).toContain('mutation may have completed on SimpleLogin');
+        expect(error.message).toContain('Check its state before retrying.');
+        expect(error.message).not.toContain('private abort reason');
+        expect(stderr.mock.calls.map((call) => String(call[0])).join('')).not.toContain(
+          'private abort reason',
+        );
+        expect(calls).toBe(1);
+      } finally {
+        stderr.mockRestore();
+      }
+    },
+  );
+
+  it('does not describe a cancelled read-only POST search as a mutation', async () => {
+    const response = jsonResponse({ aliases: [] });
+    const controller = new AbortController();
+    let requestSignal: AbortSignal | null | undefined;
+    let startBodyRead!: () => void;
+    const bodyReadStarted = new Promise<void>((resolve) => (startBodyRead = resolve));
+    vi.spyOn(response, 'text').mockImplementation(
+      () =>
+        new Promise<string>((_resolve, reject) => {
+          startBodyRead();
+          requestSignal?.addEventListener(
+            'abort',
+            () => reject(new DOMException('cancelled', 'AbortError')),
+            { once: true },
+          );
+        }),
+    );
+    const fetchImpl: FetchLike = (_input, init = {}) => {
+      requestSignal = init.signal;
+      return Promise.resolve(response);
+    };
+    const client = new SimpleLoginClient({
+      apiUrl: 'https://sl.example.com',
+      apiKey: 'secret-key',
+      timeoutMs: 1000,
+      fetch: fetchImpl,
+    });
+    const pending = client.listAliases({ pageId: 0, query: 'fixture search' }, controller.signal);
+    await bodyReadStarted;
+    controller.abort('private-cancel-sentinel');
+    const error = (await pending.catch((e: unknown) => e)) as SimpleLoginAPIError;
+    expect(error.message).toBe('Request cancelled.');
+    expect(error.message).not.toContain('may have completed');
+  });
+
+  it('does not toggle an alias after its read-before-toggle response is cancelled', async () => {
+    const controller = new AbortController();
+    let calls = 0;
+    const fetchImpl: FetchLike = () => {
+      calls += 1;
+      return Promise.resolve(jsonResponse({ ...ALIAS, enabled: false }));
+    };
+    const client = new SimpleLoginClient({
+      apiUrl: 'https://sl.example.com',
+      apiKey: 'secret-key',
+      timeoutMs: 1000,
+      fetch: fetchImpl,
+    });
+    const getAlias = client.getAlias.bind(client);
+    vi.spyOn(client, 'getAlias').mockImplementation(async (id, signal) => {
+      const alias = await getAlias(id, signal);
+      controller.abort('private-cancel-sentinel');
+      return alias;
+    });
+    const error = (await client
+      .setAliasEnabled(1, true, controller.signal)
+      .catch((e: unknown) => e)) as SimpleLoginAPIError;
+    expect(error).toBeInstanceOf(SimpleLoginAPIError);
+    expect(error.message).toBe('Request cancelled before sending the next request');
+    expect(calls).toBe(1);
+  });
+
+  it('does not toggle a found contact when its read-before-toggle response is cancelled', async () => {
+    const controller = new AbortController();
+    let calls = 0;
+    const contact = {
+      id: 8,
+      contact: 'person@example.test',
+      creation_timestamp: 1,
+      reverse_alias: 'reply@example.test',
+      block_forward: false,
+    };
+    const fetchImpl: FetchLike = () => {
+      calls += 1;
+      return Promise.resolve(jsonResponse({ contacts: [contact] }));
+    };
+    const client = new SimpleLoginClient({
+      apiUrl: 'https://sl.example.com',
+      apiKey: 'secret-key',
+      timeoutMs: 1000,
+      fetch: fetchImpl,
+    });
+    const listAliasContacts = client.listAliasContacts.bind(client);
+    vi.spyOn(client, 'listAliasContacts').mockImplementation(async (params, signal) => {
+      const result = await listAliasContacts(params, signal);
+      controller.abort('private-cancel-sentinel');
+      return result;
+    });
+    const error = (await client
+      .setContactBlocked(7, 8, true, controller.signal)
+      .catch((e: unknown) => e)) as SimpleLoginAPIError;
+    expect(error).toBeInstanceOf(SimpleLoginAPIError);
+    expect(error.message).toBe('Request cancelled before sending the next request');
+    expect(calls).toBe(1);
+  });
+
+  it('does not request the next contact page when cancellation follows a full page', async () => {
+    const controller = new AbortController();
+    let calls = 0;
+    const contactPage = Array.from({ length: 20 }, (_, index) => ({
+      id: index + 20,
+      contact: `person-${index}@example.test`,
+      creation_timestamp: index,
+      reverse_alias: `reply-${index}@example.test`,
+      block_forward: false,
+    }));
+    const fetchImpl: FetchLike = () => {
+      calls += 1;
+      return Promise.resolve(jsonResponse({ contacts: calls <= 2 ? contactPage : [] }));
+    };
+    const client = new SimpleLoginClient({
+      apiUrl: 'https://sl.example.com',
+      apiKey: 'secret-key',
+      timeoutMs: 1000,
+      fetch: fetchImpl,
+    });
+    const requestedPages: number[] = [];
+    const listAliasContacts = client.listAliasContacts.bind(client);
+    vi.spyOn(client, 'listAliasContacts').mockImplementation(async (params, signal) => {
+      requestedPages.push(params.pageId);
+      const result = await listAliasContacts(params, signal);
+      if (params.pageId === 0) controller.abort('private-cancel-sentinel');
+      return result;
+    });
+    const error = (await client
+      .setContactBlocked(7, 99, true, controller.signal)
+      .catch((e: unknown) => e)) as SimpleLoginAPIError;
+    expect(error).toBeInstanceOf(SimpleLoginAPIError);
+    expect(error.message).toBe('Request cancelled before sending the next request');
+    expect(requestedPages).toEqual([0]);
+    expect(calls).toBe(1);
+  });
+
+  it('does not delete a verified secondary mailbox after cancellation in the preflight read', async () => {
+    const controller = new AbortController();
+    let calls = 0;
+    const fetchImpl: FetchLike = () => {
+      calls += 1;
+      return Promise.resolve(
+        jsonResponse({
+          mailboxes: [
+            {
+              id: 1,
+              email: 'default@example.test',
+              default: true,
+              creation_timestamp: 0,
+              verified: true,
+            },
+            {
+              id: 2,
+              email: 'secondary@example.test',
+              default: false,
+              creation_timestamp: 0,
+              verified: true,
+            },
+          ],
+        }),
+      );
+    };
+    const client = new SimpleLoginClient({
+      apiUrl: 'https://sl.example.com',
+      apiKey: 'secret-key',
+      timeoutMs: 1000,
+      fetch: fetchImpl,
+    });
+    const listMailboxes = client.listMailboxes.bind(client);
+    vi.spyOn(client, 'listMailboxes').mockImplementation(async (signal) => {
+      const result = await listMailboxes(signal);
+      controller.abort('private-cancel-sentinel');
+      return result;
+    });
+    const error = (await client
+      .deleteMailbox(2, { deleteAliases: true }, controller.signal)
+      .catch((e: unknown) => e)) as SimpleLoginAPIError;
+    expect(error).toBeInstanceOf(SimpleLoginAPIError);
+    expect(error.message).toBe('Request cancelled before sending the next request');
+    expect(calls).toBe(1);
+  });
+});
+
 describe('account stats', () => {
   it('uses GET on the stats path and parses the counters', async () => {
     const stats = { nb_alias: 12, nb_block: 3, nb_forward: 240, nb_reply: 9 };

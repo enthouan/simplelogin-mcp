@@ -3,7 +3,7 @@
  * Registers every tool group on an McpServer. Adding a new group is one import and
  * one call here.
  */
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpServer } from '@modelcontextprotocol/server';
 import type { SimpleLoginClient } from '../client/simplelogin.js';
 import { registerAliasTools } from './aliases.js';
 import { registerContactTools } from './contacts.js';
@@ -20,7 +20,11 @@ export function registerAllTools(
   selectedTools?: ReadonlySet<string>,
 ): void {
   const registrar: ToolRegistrar = {
-    registerTool(name, options, callback) {
+    registerTool(
+      name: Parameters<ToolRegistrar['registerTool']>[0],
+      options: Parameters<ToolRegistrar['registerTool']>[1],
+      callback: Parameters<ToolRegistrar['registerTool']>[2],
+    ) {
       const tool = server.registerTool(name, options, callback);
       if (selectedTools && !selectedTools.has(name)) tool.disable();
       return tool;

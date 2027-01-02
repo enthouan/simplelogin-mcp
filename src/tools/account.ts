@@ -25,7 +25,7 @@ export function registerAccountTools(server: ToolRegistrar, client: SimpleLoginC
         'as an MCP error (isError=true). Read the error text to diagnose the failure.',
       annotations: toolAnnotations('account_get_info'),
     },
-    () => runTool(() => client.getUserInfo()),
+    (ctx) => runTool(() => client.getUserInfo(ctx.mcpReq.signal)),
   );
 
   server.registerTool(
@@ -38,7 +38,7 @@ export function registerAccountTools(server: ToolRegistrar, client: SimpleLoginC
         'all aliases. Use alias_activity_list for the per-alias breakdown behind these totals.',
       annotations: toolAnnotations('account_get_stats'),
     },
-    () => runTool(() => client.getStats()),
+    (ctx) => runTool(() => client.getStats(ctx.mcpReq.signal)),
   );
 
   server.registerTool(
@@ -51,17 +51,18 @@ export function registerAccountTools(server: ToolRegistrar, client: SimpleLoginC
         'nullable title, HTML message, read flag, and a human-readable created_at. Use page_id for ' +
         'pagination (starts at 0); more=true means another page exists. Mark entries handled ' +
         'with notification_mark_read.',
-      inputSchema: {
+      inputSchema: z.object({
         page_id: z
           .number()
           .int()
           .min(0)
           .optional()
           .describe('Zero-based page number; 20 notifications per page. Defaults to 0.'),
-      },
+      }),
       annotations: toolAnnotations('notification_list'),
     },
-    (args) => runTool(() => client.listNotifications({ pageId: args.page_id ?? 0 })),
+    (args, ctx) =>
+      runTool(() => client.listNotifications({ pageId: args.page_id ?? 0 }, ctx.mcpReq.signal)),
   );
 
   server.registerTool(
@@ -72,15 +73,16 @@ export function registerAccountTools(server: ToolRegistrar, client: SimpleLoginC
         'Mark a single account notification as read, by the id from notification_list. ' +
         'Idempotent: marking an already-read notification succeeds and changes nothing. ' +
         'Notifications cannot be marked unread or deleted via the API.',
-      inputSchema: {
+      inputSchema: z.object({
         notification_id: z
           .number()
           .int()
           .describe('Numeric id of the notification to mark as read.'),
-      },
+      }),
       annotations: toolAnnotations('notification_mark_read'),
     },
-    (args) => runTool(() => client.markNotificationRead(args.notification_id)),
+    (args, ctx) =>
+      runTool(() => client.markNotificationRead(args.notification_id, ctx.mcpReq.signal)),
   );
 
   server.registerTool(
@@ -95,7 +97,7 @@ export function registerAccountTools(server: ToolRegistrar, client: SimpleLoginC
         'Change them with settings_update.',
       annotations: toolAnnotations('settings_get'),
     },
-    () => runTool(() => client.getSettings()),
+    (ctx) => runTool(() => client.getSettings(ctx.mcpReq.signal)),
   );
 
   server.registerTool(
@@ -110,7 +112,7 @@ export function registerAccountTools(server: ToolRegistrar, client: SimpleLoginC
         'alias_domains_list (premium-only domains need a premium account; a custom domain must ' +
         'be yours and verified). A call that changes nothing is rejected without contacting ' +
         'SimpleLogin.',
-      inputSchema: {
+      inputSchema: z.object({
         alias_generator: z
           .enum(ALIAS_GENERATORS)
           .optional()
@@ -138,18 +140,21 @@ export function registerAccountTools(server: ToolRegistrar, client: SimpleLoginC
             'Suffix style for random and on-the-fly aliases: "word" (dictionary word) or ' +
               '"random_string".',
           ),
-      },
+      }),
       annotations: toolAnnotations('settings_update'),
     },
-    (args) =>
+    (args, ctx) =>
       runTool(() =>
-        client.updateSettings({
-          aliasGenerator: args.alias_generator,
-          notification: args.notification,
-          randomAliasDefaultDomain: args.random_alias_default_domain,
-          senderFormat: args.sender_format,
-          randomAliasSuffix: args.random_alias_suffix,
-        }),
+        client.updateSettings(
+          {
+            aliasGenerator: args.alias_generator,
+            notification: args.notification,
+            randomAliasDefaultDomain: args.random_alias_default_domain,
+            senderFormat: args.sender_format,
+            randomAliasSuffix: args.random_alias_suffix,
+          },
+          ctx.mcpReq.signal,
+        ),
       ),
   );
 }

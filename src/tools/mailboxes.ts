@@ -23,7 +23,7 @@ export function registerMailboxTools(server: ToolRegistrar, client: SimpleLoginC
         'mailbox_ids when creating or updating aliases.',
       annotations: toolAnnotations('mailbox_list'),
     },
-    () => runTool(() => client.listMailboxes()),
+    (ctx) => runTool(() => client.listMailboxes(ctx.mcpReq.signal)),
   );
 
   server.registerTool(
@@ -36,15 +36,15 @@ export function registerMailboxTools(server: ToolRegistrar, client: SimpleLoginC
         'and cannot own aliases or become the default until the user clicks that link. Check ' +
         'mailbox_list to see when verified turns true. Additional mailboxes may require a ' +
         'premium SimpleLogin plan.',
-      inputSchema: {
+      inputSchema: z.object({
         email: z
           .string()
           .email()
           .describe('Address of the new mailbox; it receives the verification email.'),
-      },
+      }),
       annotations: toolAnnotations('mailbox_create'),
     },
-    (args) => runTool(() => client.createMailbox(args.email)),
+    (args, ctx) => runTool(() => client.createMailbox(args.email, ctx.mcpReq.signal)),
   );
 
   server.registerTool(
@@ -60,7 +60,7 @@ export function registerMailboxTools(server: ToolRegistrar, client: SimpleLoginC
         'is promoted, and a pending change is cancelled rather than toggled back), email and ' +
         'cancel_email_change are mutually exclusive, and a call that changes nothing is ' +
         'rejected without contacting SimpleLogin.',
-      inputSchema: {
+      inputSchema: z.object({
         mailbox_id: z.number().int().describe('Numeric id of the mailbox to update.'),
         email: z
           .string()
@@ -75,16 +75,20 @@ export function registerMailboxTools(server: ToolRegistrar, client: SimpleLoginC
           .literal(true)
           .optional()
           .describe('Cancel a pending email change on this mailbox.'),
-      },
+      }),
       annotations: toolAnnotations('mailbox_update'),
     },
-    (args) =>
+    (args, ctx) =>
       runTool(() =>
-        client.updateMailbox(args.mailbox_id, {
-          email: args.email,
-          setDefault: args.set_default,
-          cancelEmailChange: args.cancel_email_change,
-        }),
+        client.updateMailbox(
+          args.mailbox_id,
+          {
+            email: args.email,
+            setDefault: args.set_default,
+            cancelEmailChange: args.cancel_email_change,
+          },
+          ctx.mcpReq.signal,
+        ),
       ),
   );
 
@@ -99,7 +103,7 @@ export function registerMailboxTools(server: ToolRegistrar, client: SimpleLoginC
         'two is required. The default mailbox cannot be deleted; promote another mailbox first ' +
         'via mailbox_update with set_default=true. This cannot be undone. Requires confirm=true ' +
         'as an explicit acknowledgement of the deletion.',
-      inputSchema: {
+      inputSchema: z.object({
         mailbox_id: z.number().int().describe('Numeric id of the mailbox to delete.'),
         transfer_aliases_to: z
           .number()
@@ -113,15 +117,19 @@ export function registerMailboxTools(server: ToolRegistrar, client: SimpleLoginC
         confirm: z
           .literal(true)
           .describe('Must be set to true to confirm this permanent, irreversible deletion.'),
-      },
+      }),
       annotations: toolAnnotations('mailbox_delete'),
     },
-    (args) =>
+    (args, ctx) =>
       runTool(() =>
-        client.deleteMailbox(args.mailbox_id, {
-          transferAliasesTo: args.transfer_aliases_to,
-          deleteAliases: args.delete_aliases,
-        }),
+        client.deleteMailbox(
+          args.mailbox_id,
+          {
+            transferAliasesTo: args.transfer_aliases_to,
+            deleteAliases: args.delete_aliases,
+          },
+          ctx.mcpReq.signal,
+        ),
       ),
   );
 }
